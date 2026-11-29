@@ -35,19 +35,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      # На стандартном runner ~14 ГБ свободного диска. Android SDK + NDK +
-      # CMake + Flutter + Gradle + объектные файлы OpenCV/whisper в это
-      # не помещаются, поэтому освобождаем место заранее.
-      - name: Free disk space
-        uses: jlumbroso/free-disk-space@main
-        with:
-          tool-cache: true
-          android: false
-          dotnet: true
-          haskell: true
-          large-packages: true
-          swap-storage: true
-
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
@@ -56,6 +43,11 @@ jobs:
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          # v3 по умолчанию ставит "tools platform-tools", но пакет "tools"
+          # удалён из репозитория SDK — sdkmanager падает с
+          # "Failed to find package 'tools'". Нужен только platform-tools.
+          packages: 'platform-tools'
 
       - name: Install Android NDK and CMake
         run: |
@@ -141,16 +133,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Free disk space
-        uses: jlumbroso/free-disk-space@main
-        with:
-          tool-cache: true
-          android: false
-          dotnet: true
-          haskell: true
-          large-packages: true
-          swap-storage: true
-
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
@@ -159,6 +141,11 @@ jobs:
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          # v3 по умолчанию ставит "tools platform-tools", но пакет "tools"
+          # удалён из репозитория SDK — sdkmanager падает с
+          # "Failed to find package 'tools'". Нужен только platform-tools.
+          packages: 'platform-tools'
 
       - name: Install Android NDK and CMake
         run: |
