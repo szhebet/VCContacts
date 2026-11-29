@@ -17,6 +17,14 @@ docs/
 *.md
 !readme.md
 
+# Секреты release-подписи не должны попадать в сборочный контекст Docker.
+android/key.properties
+android/release.jks
+*.jks
+*.keystore
+*.jks.b64
+*.keystore.b64
+
 # Персональные данные тестовых визиток и локальные отчёты
 # не должны попадать даже в сборочный контекст Docker.
 test/

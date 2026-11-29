@@ -1,0 +1,278 @@
+name: Android CI
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FLUTTER_VERSION: '3.24.5'
+  GRADLE_VERSION: '8.7'
+  NDK_VERSION: '25.1.8937393'
+  CMAKE_VERSION: '3.22.1'
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # Debug-сборка: подписывается стандартным debug-ключом Gradle.
+  # Запускается на push в main, PR и вручную; на тегах не нужна.
+  # ---------------------------------------------------------------------------
+  debug:
+    name: Debug APK (debug keystore)
+    if: ${{ github.ref_type != 'tag' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # На стандартном runner ~14 ГБ свободного диска. Android SDK + NDK +
+      # CMake + Flutter + Gradle + объектные файлы OpenCV/whisper в это
+      # не помещаются, поэтому освобождаем место заранее.
+      - name: Free disk space
+        uses: jlumbroso/free-disk-space@main
+        with:
+          tool-cache: true
+          android: false
+          dotnet: true
+          haskell: true
+          large-packages: true
+          swap-storage: true
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android NDK and CMake
+        run: |
+          yes | sdkmanager --licenses > /dev/null
+          sdkmanager --install \
+            "platforms;android-35" \
+            "build-tools;34.0.0" \
+            "ndk;${NDK_VERSION}" \
+            "cmake;${CMAKE_VERSION}"
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+          pub-cache: true
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: ${{ env.GRADLE_VERSION }}
+          cache-provider: basic
+
+      - name: Get dependencies
+        run: flutter pub get
+
+      # local.properties нужен settings.gradle.kts, чтобы найти flutter.sdk.
+      # gradlew и wrapper.jar теперь лежат в git, но проверка оставлена для
+      # старых клонов, где wrapper ещё не подтянулся.
+      - name: Prepare Gradle wrapper
+        run: |
+          FLUTTER_SDK="${FLUTTER_ROOT:-$(dirname "$(dirname "$(command -v flutter)")")}"
+          echo "flutter.sdk=${FLUTTER_SDK}" > android/local.properties
+          if [ ! -x android/gradlew ]; then
+            (cd android && gradle wrapper \
+              --gradle-version "${GRADLE_VERSION}" \
+              --distribution-type all)
+          fi
+          chmod +x android/gradlew
+
+      - name: Analyze
+        run: flutter analyze --no-fatal-infos
+
+      - name: Test
+        if: ${{ hashFiles('test/**') != '' }}
+        run: flutter test --reporter expanded
+
+      - name: Build debug APKs
+        run: |
+          for flavor in samsung huawei; do
+            echo "::group::Build ${flavor} (debug)"
+            flutter build apk \
+              --debug \
+              --split-per-abi \
+              --flavor "${flavor}" \
+              --target-platform android-arm64
+            echo "::endgroup::"
+          done
+
+      - name: Upload debug APK artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: vccontacts-debug-${{ github.run_id }}-${{ github.run_attempt }}
+          path: build/app/outputs/flutter-apk/app-*-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+
+  # ---------------------------------------------------------------------------
+  # Release-сборка: только по тегу v*; подписывается release-ключом из
+  # GitHub Secrets. Без секретов job падает до сборки, а не выпускает
+  # debug-подписанный APK.
+  # ---------------------------------------------------------------------------
+  release:
+    name: Release APK (release keystore)
+    if: ${{ github.ref_type == 'tag' && startsWith(github.ref_name, 'v') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Free disk space
+        uses: jlumbroso/free-disk-space@main
+        with:
+          tool-cache: true
+          android: false
+          dotnet: true
+          haskell: true
+          large-packages: true
+          swap-storage: true
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android NDK and CMake
+        run: |
+          yes | sdkmanager --licenses > /dev/null
+          sdkmanager --install \
+            "platforms;android-35" \
+            "build-tools;34.0.0" \
+            "ndk;${NDK_VERSION}" \
+            "cmake;${CMAKE_VERSION}"
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+          pub-cache: true
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: ${{ env.GRADLE_VERSION }}
+          cache-provider: basic
+
+      - name: Get dependencies
+        run: flutter pub get
+
+      - name: Prepare Gradle wrapper
+        run: |
+          FLUTTER_SDK="${FLUTTER_ROOT:-$(dirname "$(dirname "$(command -v flutter)")")}"
+          echo "flutter.sdk=${FLUTTER_SDK}" > android/local.properties
+          if [ ! -x android/gradlew ]; then
+            (cd android && gradle wrapper \
+              --gradle-version "${GRADLE_VERSION}" \
+              --distribution-type all)
+          fi
+          chmod +x android/gradlew
+
+      - name: Check release signing secrets
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          missing=0
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::error::GitHub secret ANDROID_KEYSTORE_BASE64 не задан"
+            missing=1
+          fi
+          if [ -z "$STORE_PASSWORD" ]; then
+            echo "::error::GitHub secret ANDROID_KEYSTORE_PASSWORD не задан"
+            missing=1
+          fi
+          if [ -z "$KEY_ALIAS" ]; then
+            echo "::error::GitHub secret ANDROID_KEY_ALIAS не задан"
+            missing=1
+          fi
+          if [ -z "$KEY_PASSWORD" ]; then
+            echo "::error::GitHub secret ANDROID_KEY_PASSWORD не задан"
+            missing=1
+          fi
+          exit "$missing"
+
+      - name: Prepare release keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          echo "$KEYSTORE_BASE64" | base64 -d > android/release.jks
+          {
+            echo "storeFile=release.jks"
+            echo "storePassword=${STORE_PASSWORD}"
+            echo "keyAlias=${KEY_ALIAS}"
+            echo "keyPassword=${KEY_PASSWORD}"
+          } > android/key.properties
+          chmod 600 android/release.jks android/key.properties
+
+      - name: Analyze
+        run: flutter analyze --no-fatal-infos
+
+      - name: Test
+        if: ${{ hashFiles('test/**') != '' }}
+        run: flutter test --reporter expanded
+
+      - name: Build release APKs
+        run: |
+          for flavor in samsung huawei; do
+            echo "::group::Build ${flavor} (release)"
+            flutter build apk \
+              --release \
+              --split-per-abi \
+              --flavor "${flavor}" \
+              --target-platform android-arm64
+            echo "::endgroup::"
+          done
+
+      - name: Upload release APK artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: vccontacts-release-${{ github.ref_name }}-${{ github.run_attempt }}
+          path: build/app/outputs/flutter-apk/app-*-release.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Attach APKs to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: build/app/outputs/flutter-apk/app-*-release.apk
+          fail_on_unmatched_files: true
+          generate_release_notes: true
+
+      - name: Remove signing material
+        if: always()
+        run: rm -f android/release.jks android/key.properties

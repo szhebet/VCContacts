@@ -1,8 +1,33 @@
+import java.io.FileInputStream
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("kotlin-android")
     id("dev.flutter.flutter-gradle-plugin")
 }
+
+// -----------------------------------------------------------------------------
+// Подпись релиза.
+//
+// android/key.properties (в git не попадает) содержит:
+//   storeFile=release.jks
+//   storePassword=...
+//   keyAlias=...
+//   keyPassword=...
+//
+// storeFile разрешается относительно каталога android/ (rootProject), поэтому
+// в CI достаточно положить файл в android/release.jks. Если key.properties
+// нет, release собирается debug-ключом (с предупреждением), чтобы локальные
+// и Docker-сборки не требовали секретов. CI-release job проверяет наличие
+// секретов до сборки.
+// -----------------------------------------------------------------------------
+val keystoreProperties = Properties()
+val keystorePropertiesFile = rootProject.file("key.properties")
+if (keystorePropertiesFile.exists()) {
+    FileInputStream(keystorePropertiesFile).use { keystoreProperties.load(it) }
+}
+val hasReleaseSigning = keystorePropertiesFile.exists()
 
 android {
     namespace = "com.vccontacts.app"
@@ -34,12 +59,39 @@ android {
         manifestPlaceholders["useGms"] = "true"
     }
 
+    signingConfigs {
+        // Конфигурация создаётся только при наличии key.properties: пустой
+        // signingConfig ломал бы конфигурацию Gradle.
+        if (hasReleaseSigning) {
+            create("release") {
+                keyAlias = keystoreProperties.getProperty("keyAlias")
+                keyPassword = keystoreProperties.getProperty("keyPassword")
+                storeFile = keystoreProperties.getProperty("storeFile")
+                    ?.let { rootProject.file(it) }
+                storePassword = keystoreProperties.getProperty("storePassword")
+            }
+        }
+    }
+
     buildTypes {
-        release {
-            // MVP: подписываем debug-ключом, чтобы --split-per-abi сборка
-            // работала в CI/Docker без секретов. Перед релизом заменить
-            // на release-keystore (см. чеклист в ARCHITECTURE.md).
+        debug {
+            // Debug-ключ Gradle (~/.android/debug.keystore) генерируется сам.
             signingConfig = signingConfigs.getByName("debug")
+        }
+        release {
+            // Release подписывается release-ключом, если он настроен.
+            // Фолбэк на debug нужен только для локальной/Docker-сборки без
+            // секретов; CI-release job без ключа падает ещё до сборки.
+            signingConfig = if (hasReleaseSigning) {
+                signingConfigs.getByName("release")
+            } else {
+                logger.warn(
+                    "android/key.properties не найден: release будет " +
+                        "подписан debug-ключом. Для релиза настройте " +
+                        "android/key.properties и android/release.jks."
+                )
+                signingConfigs.getByName("debug")
+            }
             // Правила R8: подавляем ссылки на опциональные классы ML Kit,
             // которых нет в latin-зависимости (см. proguard-rules.pro).
             proguardFiles.add(file("proguard-rules.pro"))

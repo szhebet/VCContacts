@@ -10,6 +10,13 @@ android/local.properties
 android/.gradle/
 *.jks
 *.keystore
+*.jks.b64
+*.keystore.b64
+
+# Release-подпись: keystore и пароли не должны попадать в git.
+# Файлы кладутся локально в android/ и в CI создаются из GitHub Secrets.
+android/key.properties
+android/release.jks
 
 # Нативные промежуточные файлы плагинов/вендоренных CMake-сборок
 **/.cxx/
