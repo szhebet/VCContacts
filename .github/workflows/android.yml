@@ -6,6 +6,15 @@ on:
     tags: ['v*']
   pull_request:
   workflow_dispatch:
+    inputs:
+      flavors:
+        description: 'Что собирать: samsung (по умолчанию), huawei или all'
+        type: choice
+        options:
+          - samsung
+          - huawei
+          - all
+        default: samsung
 
 permissions:
   contents: read
@@ -19,6 +28,9 @@ env:
   GRADLE_VERSION: '8.7'
   NDK_VERSION: '25.1.8937393'
   CMAKE_VERSION: '3.22.1'
+  # По умолчанию — только Samsung. При ручном запуске можно выбрать
+  # huawei или all (Samsung + Huawei).
+  FLAVORS: ${{ github.event.inputs.flavors || 'samsung' }}
 
 jobs:
   # ---------------------------------------------------------------------------
@@ -98,7 +110,9 @@ jobs:
 
       - name: Build debug APKs
         run: |
-          for flavor in samsung huawei; do
+          flavors="$FLAVORS"
+          if [ "$flavors" = "all" ]; then flavors="samsung huawei"; fi
+          for flavor in $flavors; do
             echo "::group::Build ${flavor} (debug)"
             flutter build apk \
               --debug \
@@ -235,7 +249,9 @@ jobs:
 
       - name: Build release APKs
         run: |
-          for flavor in samsung huawei; do
+          flavors="$FLAVORS"
+          if [ "$flavors" = "all" ]; then flavors="samsung huawei"; fi
+          for flavor in $flavors; do
             echo "::group::Build ${flavor} (release)"
             flutter build apk \
               --release \

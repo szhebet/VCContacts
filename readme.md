@@ -206,9 +206,10 @@ flutter build appbundle --flavor samsung --release
 Нужен Docker и ~8 ГБ на образ. Четыре стадии: toolchain (Flutter 3.24.5 + Android SDK) → `pub get` → `analyze` + `test` → релизная сборка APK (`--split-per-abi`, только arm64-v8a). AAB по умолчанию не собирается — при необходимости включается `--build-arg BUILD_AAB=true` (см. Dockerfile).
 
 ```bash
-./build.sh              # samsung + huawei → ./apk/
+./build.sh              # только Samsung → ./apk/ (по умолчанию)
 ./build.sh samsung      # только Samsung
 ./build.sh huawei       # только Huawei
+./build.sh all          # Samsung + Huawei
 ./build.sh --test       # только анализ и тесты, без релизной сборки
 ```
 
@@ -216,8 +217,8 @@ flutter build appbundle --flavor samsung --release
 
 ```
 apk/
-  app-arm64-v8a-samsung-release.apk    ~105 МБ
-  app-arm64-v8a-huawei-release.apk     ~105 МБ
+  app-arm64-v8a-samsung-release.apk    ~105 МБ   # по умолчанию
+  app-arm64-v8a-huawei-release.apk     ~105 МБ   # только при huawei/all
 ```
 
 Установка на устройство:
@@ -291,8 +292,10 @@ Release job декодирует keystore в `android/release.jks`, создаё
 
 `.github/workflows/android.yml` содержит два job'а на `ubuntu-latest` с одинаковым окружением: Flutter 3.24.5, JDK 17, Android SDK 35, NDK 25.1.8937393 и CMake 3.22.1 — те же версии, что в Dockerfile.
 
-- **debug** — запускается на push в `main`, PR и вручную; собирает debug-APK обоих флаворов и подписывает их debug-ключом.
-- **release** — запускается только по тегу `v*`; проверяет наличие секретов, подставляет release-keystore, собирает release-APK, выгружает артефакты и прикрепляет их к GitHub Release.
+- **debug** — запускается на push в `main`, PR и вручную; собирает debug-APK Samsung и подписывает его debug-ключом.
+- **release** — запускается только по тегу `v*`; проверяет наличие секретов, подставляет release-keystore, собирает release-APK Samsung, выгружает артефакты и прикрепляет их к GitHub Release.
+
+По умолчанию собирается только `samsung`. При ручном запуске (`workflow_dispatch`) можно выбрать `huawei` или `all` (Samsung + Huawei).
 
 Кэшируются Flutter SDK, `pub-cache` и Gradle User Home, поэтому повторные сборки не скачивают зависимости заново. Gradle wrapper (`android/gradlew`, `gradlew.bat`, `gradle-wrapper.jar`) добавлен в git — это стандартный способ гарантировать одинаковую версию Gradle на runner'е. Каталог `test/` в git не публикуется, поэтому в CI выполняется `flutter analyze`, а шаг `flutter test` включится автоматически, если тесты появятся в репозитории.
 

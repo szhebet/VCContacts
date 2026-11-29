@@ -4,7 +4,8 @@
 #  Стадия 1 (toolchain): установка ПО — JDK 17, Android SDK, Flutter, Gradle.
 #  Стадия 2 (code):      зависимости проекта (pub get) + исходный код.
 #  Стадия 3 (test):      статический анализ и юнит-тесты.
-#  Стадия 4 (artifacts): сборка релизных APK/AAB для Samsung и Huawei.
+#  Стадия 4 (artifacts): сборка релизных APK/AAB для Samsung (по умолчанию)
+#  и Huawei (опционально, через --build-arg FLAVORS="samsung huawei").
 #
 #  Использование: ./build.sh  (или см. README)
 # =============================================================================
@@ -192,8 +193,9 @@ RUN flutter analyze --no-fatal-infos \
 # -----------------------------------------------------------------------------
 FROM test AS artifacts
 
-# Какие флаворы собирать: samsung (S22 и новее) и/или huawei (без GMS)
-ARG FLAVORS="samsung huawei"
+# Какие флаворы собирать: по умолчанию только samsung (S22 и новее);
+# huawei (без GMS) добавляется явно: --build-arg FLAVORS="samsung huawei"
+ARG FLAVORS="samsung"
 # Целевые ABI: arm64-v8a (S22+/Huawei)
 ARG TARGET_PLATFORM="android-arm64"
 # Собирать ли также App Bundle (.aab) для магазинов

@@ -3,13 +3,15 @@
 #  Сборка VCContacts в Docker-контейнере и вынос артефактов в ./apk
 #
 #  Использование:
-#    ./build.sh                 # samsung + huawei (по умолчанию)
+#    ./build.sh                 # только Samsung S22+ (по умолчанию)
 #    ./build.sh samsung         # только Samsung S22+
 #    ./build.sh huawei          # только Huawei
+#    ./build.sh all             # Samsung + Huawei
 #    ./build.sh --test          # только анализ и тесты, без APK
 #
-#  Результат: apk/app-arm64-v8a-samsung-release.apk и
-#  apk/app-arm64-v8a-huawei-release.apk (AAB не собирается; см. Dockerfile).
+#  Результат: apk/app-arm64-v8a-samsung-release.apk (по умолчанию);
+#  при `all`/`huawei` — ещё apk/app-arm64-v8a-huawei-release.apk
+#  (AAB не собирается; см. Dockerfile).
 # =============================================================================
 set -euo pipefail
 
@@ -19,7 +21,7 @@ cd "$SCRIPT_DIR"
 IMAGE_TAG="vccontacts-builder:latest"
 BUILD_DIR="$SCRIPT_DIR/apk"
 TARGET="artifacts"
-FLAVORS="${FLAVORS:-samsung huawei}"
+FLAVORS="${FLAVORS:-samsung}"
 
 for arg in "$@"; do
   case "$arg" in
@@ -27,7 +29,7 @@ for arg in "$@"; do
       TARGET="test"
       ;;
     --help|-h)
-      sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     samsung|huawei|all)
