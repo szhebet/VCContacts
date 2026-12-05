@@ -59,9 +59,9 @@ fi
 # shellcheck disable=SC1090
 eval "$(bash "$SCRIPT_DIR/tool/version.sh" local)"
 [ -n "${APP_VERSION:-}" ] || die "tool/version.sh не вернул APP_VERSION"
-[ -n "${APP_BUILD_NUMBER:-}" ] || die "tool/version.sh не вернул APP_BUILD_NUMBER"
+[ -n "${APP_VERSION_CODE:-}" ] || die "tool/version.sh не вернул APP_VERSION_CODE"
 
-printf '\n==> Версия: %s (versionCode %s)\n' "$APP_VERSION" "$APP_BUILD_NUMBER"
+printf '\n==> Версия: %s (versionCode %s)\n' "$APP_VERSION" "$APP_VERSION_CODE"
 printf '==> Режим: %s, flavor: %s\n\n' "$MODE" "$FLAVOR"
 
 "$FLUTTER" pub get
@@ -80,7 +80,7 @@ for current in "${FLAVORS[@]}"; do
     --split-per-abi \
     --target-platform android-arm64 \
     --build-name="$APP_VERSION" \
-    --build-number="$APP_BUILD_NUMBER" \
+    --build-number="$APP_VERSION_CODE" \
     --dart-define="APP_VERSION=$APP_VERSION"
 done
 

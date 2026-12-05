@@ -49,11 +49,12 @@ done
 if [ "${TARGET}" = "artifacts" ]; then
   # shellcheck disable=SC1090
   eval "$(bash "${SCRIPT_DIR}/tool/version.sh" local)"
-  echo "    Версия: ${APP_VERSION} (versionCode ${APP_BUILD_NUMBER})"
+  echo "    Версия: ${APP_VERSION} (versionCode ${APP_VERSION_CODE})"
 else
   # Для --test версию не увеличиваем: APK не собирается.
   APP_VERSION="loc-0.0.0-00000000*"
   APP_BUILD_NUMBER="0"
+  APP_VERSION_CODE="0"
 fi
 
 echo "==> [1/3] Сборка Docker-образа (стадии: toolchain -> code -> test -> ${TARGET})"
@@ -62,7 +63,7 @@ docker build \
   --target "${TARGET}" \
   --build-arg FLAVORS="${FLAVORS}" \
   --build-arg APP_VERSION="${APP_VERSION}" \
-  --build-arg BUILD_NUMBER="${APP_BUILD_NUMBER}" \
+  --build-arg BUILD_NUMBER="${APP_VERSION_CODE}" \
   -t "${IMAGE_TAG}" \
   -f Dockerfile .
 

@@ -2,7 +2,7 @@
 
 Flutter-приложение (Android; iOS — в планах) для сканирования визитных карточек с **полностью локальной** обработкой: фото, текст, визитки и голосовые заметки не покидают устройство. OCR, локальная БД, экспорт и распознавание речи работают на телефоне. Сеть нужна только для однократной загрузки модели whisper.cpp по явному действию пользователя — модель можно вшить в APK, и тогда приложение полностью офлайн.
 
-- Версия сборки формируется автоматически: `loc-0.1.N-<hash>*` локально и `gh-0.1.N-<hash>` в GitHub Actions
+- Версия сборки формируется автоматически: `loc-0.1.N-<hash>*` локально и `gh-<tag>-<hash>` в GitHub Actions
 - UI — русскоязычный, Material 3
 - Голосовые заметки: запись, прослушивание и офлайн-расшифровка через whisper.cpp
 - Детальная документация: [ARCHITECTURE.md](ARCHITECTURE.md)
@@ -187,7 +187,6 @@ create_release_key.sh # генерация release.jks/key.properties для п�
 version.properties   # major/minor/build для версии приложения
 tool/version.sh      # вычисление loc-/gh-версии
 ARCHITECTURE.md      # архитектура, пайплайн, regex, альтернативы, чеклист релиза
-ARCHITECTURE.md      # архитектура, пайплайн, regex, альтернативы, чеклист релиза
 ```
 
 ## Сборка
@@ -204,15 +203,24 @@ ARCHITECTURE.md      # архитектура, пайплайн, regex, альт
 
 ```text
 loc-0.1.1-abcdef12*    # локальная сборка
-gh-0.1.42-abcdef12     # GitHub Actions
+gh-0.1.42-abcdef12     # GitHub Actions, тег v0.1.42
 ```
 
-- `major` и `minor` берутся из `version.properties`;
-- `build` локально увеличивается в `version.properties` на каждой сборке, в CI равен `GITHUB_RUN_NUMBER`;
+- локально `major.minor.build` берутся из `version.properties`, build увеличивается на каждой сборке;
+- в GitHub release-сборке `major.minor.build` берутся **из тега** `vX.Y.Z`;
+- в CI debug/PR-сборке без тега: major/minor из `version.properties`, build — `GITHUB_RUN_NUMBER`;
 - `hash8` — первые 8 символов SHA последнего коммита;
 - `*` в конце хеша ставится только локальным сборкам.
 
-Версия передаётся в APK как `versionName`, в `versionCode` — числовой build (при `--split-per-abi` Flutter добавляет к нему ABI-смещение), и в приложение через `--dart-define=APP_VERSION`. Показать её можно в меню **«О программе»**.
+`versionCode` вычисляется из версии, а не из тега целиком:
+
+```text
+major * 1_000_000_000 + minor * 1_000_000 + build
+```
+
+Например, `v0.1.42` → `1000042` (Flutter при `--split-per-abi` добавляет ABI-смещение). Это монотонно при росте major/minor/build.
+
+Версия передаётся в APK как `versionName`, в `versionCode` — вычисленное число, и в приложение через `--dart-define=APP_VERSION`. Показать её можно в меню **«О программе»**.
 
 Основные точки:
 
@@ -357,11 +365,24 @@ Release job декодирует keystore в `android/release.jks`, создаё
 `.github/workflows/android.yml` содержит два job'а на `ubuntu-latest` с одинаковым окружением: Flutter 3.24.5, JDK 17, Android SDK 35, NDK 25.1.8937393 и CMake 3.22.1 — те же версии, что в Dockerfile.
 
 - **debug** — запускается на push в `main`, PR и вручную; собирает debug-APK Samsung и подписывает его debug-ключом.
-- **release** — запускается только по тегу `v*`; проверяет наличие секретов, подставляет release-keystore, собирает release-APK Samsung, выгружает артефакты и прикрепляет их к GitHub Release.
+- **release** — запускается только по тегу `vX.Y.Z`; проверяет наличие секретов, подставляет release-keystore, собирает release-APK Samsung, выгружает артефакты и прикрепляет их к GitHub Release.
 
 По умолчанию собирается только `samsung`. При ручном запуске (`workflow_dispatch`) можно выбрать `huawei` или `all` (Samsung + Huawei).
 
-Версия в CI формируется как `gh-0.1.<GITHUB_RUN_NUMBER>-<hash8>`: major/minor из `version.properties`, build — номер запуска workflow, hash — первые 8 символов `GITHUB_SHA`. Она передаётся в APK и показывается в «О программе».
+Для release тег обязан иметь полный формат:
+
+```text
+v<major>.<minor>.<build>
+```
+
+например:
+
+```bash
+git tag v0.1.42
+git push origin v0.1.42
+```
+
+Тогда APK получит версию `gh-0.1.42-<hash8>`, а `versionCode` будет `1000042`. Если тег не соответствует формату, release-job завершится ошибкой до сборки. CI debug/PR-сборки без тега получают `gh-<major>.<minor>.<GITHUB_RUN_NUMBER>-<hash8>`.
 
 Кэшируются Flutter SDK, `pub-cache` и Gradle User Home, поэтому повторные сборки не скачивают зависимости заново. Gradle wrapper (`android/gradlew`, `gradlew.bat`, `gradle-wrapper.jar`) добавлен в git — это стандартный способ гарантировать одинаковую версию Gradle на runner'е. Каталог `test/` в git не публикуется, поэтому в CI выполняется `flutter analyze`, а шаг `flutter test` включится автоматически, если тесты появятся в репозитории.
 

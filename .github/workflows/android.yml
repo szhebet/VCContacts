@@ -106,7 +106,8 @@ jobs:
           eval "$(bash tool/version.sh ci)"
           echo "APP_VERSION=${APP_VERSION}" >> "$GITHUB_ENV"
           echo "APP_BUILD_NUMBER=${APP_BUILD_NUMBER}" >> "$GITHUB_ENV"
-          echo "### Версия: ${APP_VERSION} (versionCode ${APP_BUILD_NUMBER})" >> "$GITHUB_STEP_SUMMARY"
+          echo "APP_VERSION_CODE=${APP_VERSION_CODE}" >> "$GITHUB_ENV"
+          echo "### Версия: ${APP_VERSION} (versionCode ${APP_VERSION_CODE})" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Analyze
         run: flutter analyze --no-fatal-infos
@@ -127,7 +128,7 @@ jobs:
               --flavor "${flavor}" \
               --target-platform android-arm64 \
               --build-name="${APP_VERSION}" \
-              --build-number="${APP_BUILD_NUMBER}" \
+              --build-number="${APP_VERSION_CODE}" \
               --dart-define="APP_VERSION=${APP_VERSION}"
             echo "::endgroup::"
           done
@@ -213,7 +214,8 @@ jobs:
           eval "$(bash tool/version.sh ci)"
           echo "APP_VERSION=${APP_VERSION}" >> "$GITHUB_ENV"
           echo "APP_BUILD_NUMBER=${APP_BUILD_NUMBER}" >> "$GITHUB_ENV"
-          echo "### Версия: ${APP_VERSION} (versionCode ${APP_BUILD_NUMBER})" >> "$GITHUB_STEP_SUMMARY"
+          echo "APP_VERSION_CODE=${APP_VERSION_CODE}" >> "$GITHUB_ENV"
+          echo "### Версия: ${APP_VERSION} (versionCode ${APP_VERSION_CODE})" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Check release signing secrets
         env:
@@ -276,7 +278,7 @@ jobs:
               --flavor "${flavor}" \
               --target-platform android-arm64 \
               --build-name="${APP_VERSION}" \
-              --build-number="${APP_BUILD_NUMBER}" \
+              --build-number="${APP_VERSION_CODE}" \
               --dart-define="APP_VERSION=${APP_VERSION}"
             echo "::endgroup::"
           done

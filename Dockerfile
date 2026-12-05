@@ -204,10 +204,11 @@ ARG TARGET_PLATFORM="android-arm64"
 # (по умолчанию нет: нужны только APK для ручной установки;
 #  включить: docker build --build-arg BUILD_AAB=true ...)
 ARG BUILD_AAB=false
-# Версия передаётся build.sh из tool/version.sh. Значения по умолчанию
-# нужны только при прямом `docker build` без build.sh.
-ARG APP_VERSION="loc-0.0.0-00000000*"
-ARG BUILD_NUMBER="1"
+# Версия и versionCode передаются build.sh из tool/version.sh. Значения
+# по умолчанию нужны только при прямом `docker build` без build.sh.
+ARG APP_VERSION="loc-0.1.0-00000000*"
+# BUILD_NUMBER здесь — уже вычисленный Android versionCode, не build-компонент.
+ARG BUILD_NUMBER="1000000"
 
 RUN mkdir -p /out \
     && for flavor in ${FLAVORS}; do \
