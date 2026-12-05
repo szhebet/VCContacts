@@ -2,7 +2,7 @@
 
 Flutter-приложение (Android; iOS — в планах) для сканирования визитных карточек с **полностью локальной** обработкой: фото, текст, визитки и голосовые заметки не покидают устройство. OCR, локальная БД, экспорт и распознавание речи работают на телефоне. Сеть нужна только для однократной загрузки модели whisper.cpp по явному действию пользователя — модель можно вшить в APK, и тогда приложение полностью офлайн.
 
-- Текущая версия: `0.1.0+1`
+- Версия сборки формируется автоматически: `loc-0.1.N-<hash>*` локально и `gh-0.1.N-<hash>` в GitHub Actions
 - UI — русскоязычный, Material 3
 - Голосовые заметки: запись, прослушивание и офлайн-расшифровка через whisper.cpp
 - Детальная документация: [ARCHITECTURE.md](ARCHITECTURE.md)
@@ -37,11 +37,13 @@ Flutter-приложение (Android; iOS — в планах) для скан�
 - Две FAB: галерея и камера; рядом QR-кнопка «моей» визитки; в верхнем меню — «Создать» для пустой карточки.
 - Меню → «Экспорт всех в CSV» через системный share-sheet.
 
+
 ### Очереди распознавания и проверки
 - Очередь распознавания сохраняется в приватном каталоге приложения: swipe-away, force-stop и перезапуск не теряют незавершённые и готовые задания.
 - После запуска приложения очередь восстанавливается: прерванные OCR-задания ставятся в очередь заново, готовые снова доступны на проверку.
 - Верхнее меню → **«Очистить очереди»** удаляет все несохранённые задания, черновики и временные файлы; сохранённые визитки не затрагиваются.
 - Голосовую заметку можно прикрепить к заданию до, во время или после OCR; если модель whisper.cpp установлена, она распознаётся в фоне, а текст попадает в черновик. Кнопка с иконкой текста повторяет расшифровку после установки модели.
+
 
 ### Камера
 - Превью, автофокус (встроен в контроллер), съёмка JPEG с увеличенной зоной затвора.
@@ -54,6 +56,12 @@ Flutter-приложение (Android; iOS — в планах) для скан�
 - Рамка в нормализованных координатах (0..1) — переживает любое разрешение фото; зона захвата угла 44 px; минимальный размер рамки 15%.
 - Кнопки: «Без обрезки» и «Сканировать».
 - «Добавить заметку» — запись голосовой заметки до постановки фото в очередь; она прикрепится к заданию вместе с кадром.
+
+### QR-визитки
+- Перед кадрированием камера и галерея проверяют фото на QR с `BEGIN:VCARD`.
+- Если QR содержит vCard 3.0/4.0, поля (`FN/N`, `ORG`, `TITLE`, `TEL`, `EMAIL`, `URL`, `ADR`, `CATEGORIES`, `NOTE`) разбираются и карточка сразу сохраняется в БД.
+- Кадрирование, обрезка и OCR для такой карточки не запускаются; переносятся только поля из QR.
+- Обычное фото без vCard продолжает идти в кадрирование и распознавание.
 
 ### QR-визитки
 - Перед кадрированием камера и галерея проверяют фото на QR с `BEGIN:VCARD`.
@@ -143,6 +151,7 @@ Flutter-приложение (Android; iOS — в планах) для скан�
 lib/
   main.dart          # точка входа, DI, MaterialApp
   core/
+    app_version.dart # версия сборки из --dart-define=APP_VERSION
     di/              # get_it: вся диаграмма зависимостей в одном месте
     errors/          # иерархия AppException с человекочитаемыми сообщениями
   data/
@@ -159,7 +168,7 @@ lib/
   ui/
     theme/           # Material 3, ColorScheme.fromSeed
     widgets/         # BusinessCardTile, EditableField, VoiceRecorderSheet,
-                     # QueueVoiceNoteButton
+                     # QueueVoiceNoteButton, AboutAppDialog
     screens/         # cards_list, camera (camera, crop, scan_flow),
                      # edit, detail, verify
 test/
@@ -173,10 +182,44 @@ android/             # флаворы samsung/huawei, proguard, манифест
 .github/workflows/   # android.yml: debug- и release-сборки
 Dockerfile           # многостадийная сборка (toolchain → code → test → artifacts)
 build.sh             # сборка в контейнере + артефакты в ./apk/
+build_local.sh       # нативная локальная сборка + версия
+create_release_key.sh # генерация release.jks/key.properties для подписи
+version.properties   # major/minor/build для версии приложения
+tool/version.sh      # вычисление loc-/gh-версии
+ARCHITECTURE.md      # архитектура, пайплайн, regex, альтернативы, чеклист релиза
 ARCHITECTURE.md      # архитектура, пайплайн, regex, альтернативы, чеклист релиза
 ```
 
 ## Сборка
+
+### Версии сборок
+
+Версия формируется скриптом `tool/version.sh` в формате:
+
+```text
+<loc|gh>-<major>.<minor>.<build>-<hash8>
+```
+
+Примеры:
+
+```text
+loc-0.1.1-abcdef12*    # локальная сборка
+gh-0.1.42-abcdef12     # GitHub Actions
+```
+
+- `major` и `minor` берутся из `version.properties`;
+- `build` локально увеличивается в `version.properties` на каждой сборке, в CI равен `GITHUB_RUN_NUMBER`;
+- `hash8` — первые 8 символов SHA последнего коммита;
+- `*` в конце хеша ставится только локальным сборкам.
+
+Версия передаётся в APK как `versionName`, в `versionCode` — числовой build (при `--split-per-abi` Flutter добавляет к нему ABI-смещение), и в приложение через `--dart-define=APP_VERSION`. Показать её можно в меню **«О программе»**.
+
+Основные точки:
+
+- `tool/version.sh` — вычисление версии (`local`/`ci`);
+- `build_local.sh` — нативная локальная сборка;
+- `build.sh` — Docker-сборка, передаёт версию в контейнер;
+- `.github/workflows/android.yml` — CI-сборка с маркером `gh`.
 
 ### Локально
 
@@ -187,7 +230,18 @@ flutter analyze         # без ошибок
 flutter run
 ```
 
-Артефакты (нужен Android SDK):
+Сборка с автоматической версией (нужен Android SDK):
+
+```bash
+./build_local.sh                   # release, Samsung → ./apk/
+./build_local.sh debug             # debug, Samsung
+./build_local.sh release huawei    # release, Huawei
+./build_local.sh release all       # Samsung + Huawei
+```
+
+Скрипт сам считает версию, подставляет `--build-name`, `--build-number` и `--dart-define=APP_VERSION`, а готовые APK копирует в `./apk/`.
+
+Прямые команды Flutter тоже работают, но версия в приложении останется значением по умолчанию:
 
 ```bash
 flutter build apk --flavor samsung --debug           # debug-подпись
@@ -238,6 +292,16 @@ Docker-сборка не получает `android/key.properties` (он иск�
 - **release** — `flutter build apk --release ...`; подписывается release-ключом из `android/key.properties`. Если файла нет, Gradle пишет предупреждение и откатывается на debug-ключ, чтобы локальные и Docker-сборки не требовали секретов. Для настоящего релиза `key.properties` обязателен, а CI-release job без секретов падает ещё до сборки.
 
 #### Куда положить release-ключ
+
+Быстрый способ — готовый интерактивный скрипт:
+
+```bash
+./create_release_key.sh
+```
+
+Он спросит alias, Distinguished Name и пароли (с подтверждением), создаст `android/release.jks` и `android/key.properties`, а также `android/release.jks.b64` для GitHub Secrets. Существующие ключи скрипт не перезаписывает.
+
+Вручную:
 
 1. Сгенерировать keystore (один раз, хранить в надёжном месте):
 
@@ -296,6 +360,8 @@ Release job декодирует keystore в `android/release.jks`, создаё
 - **release** — запускается только по тегу `v*`; проверяет наличие секретов, подставляет release-keystore, собирает release-APK Samsung, выгружает артефакты и прикрепляет их к GitHub Release.
 
 По умолчанию собирается только `samsung`. При ручном запуске (`workflow_dispatch`) можно выбрать `huawei` или `all` (Samsung + Huawei).
+
+Версия в CI формируется как `gh-0.1.<GITHUB_RUN_NUMBER>-<hash8>`: major/minor из `version.properties`, build — номер запуска workflow, hash — первые 8 символов `GITHUB_SHA`. Она передаётся в APK и показывается в «О программе».
 
 Кэшируются Flutter SDK, `pub-cache` и Gradle User Home, поэтому повторные сборки не скачивают зависимости заново. Gradle wrapper (`android/gradlew`, `gradlew.bat`, `gradle-wrapper.jar`) добавлен в git — это стандартный способ гарантировать одинаковую версию Gradle на runner'е. Каталог `test/` в git не публикуется, поэтому в CI выполняется `flutter analyze`, а шаг `flutter test` включится автоматически, если тесты появятся в репозитории.
 

@@ -95,7 +95,9 @@ def mirror = 'https://repo1.maven.org/maven2'
 def isBlocked = { r ->
     try {
         def s = r.hasProperty('url') ? (r.url?.toString() ?: '') : ''
-        return s.contains('repo.maven.apache.org') || s.contains('plugins.gradle.org')
+        return s.contains('repo.maven.apache.org') ||
+               s.contains('plugins.gradle.org') ||
+               s.contains('jcenter.bintray.com')
     } catch (Exception ignored) {
         return false
     }
@@ -202,15 +204,25 @@ ARG TARGET_PLATFORM="android-arm64"
 # (по умолчанию нет: нужны только APK для ручной установки;
 #  включить: docker build --build-arg BUILD_AAB=true ...)
 ARG BUILD_AAB=false
+# Версия передаётся build.sh из tool/version.sh. Значения по умолчанию
+# нужны только при прямом `docker build` без build.sh.
+ARG APP_VERSION="loc-0.0.0-00000000*"
+ARG BUILD_NUMBER="1"
 
 RUN mkdir -p /out \
     && for flavor in ${FLAVORS}; do \
-           echo "======== Сборка флавора: ${flavor} ========" \
+           echo "======== Сборка флавора: ${flavor}, версия: ${APP_VERSION} ========" \
            && flutter build apk --release --split-per-abi \
                  --flavor "${flavor}" --target-platform "${TARGET_PLATFORM}" \
+                 --build-name="${APP_VERSION}" \
+                 --build-number="${BUILD_NUMBER}" \
+                 --dart-define="APP_VERSION=${APP_VERSION}" \
            && cp build/app/outputs/flutter-apk/app-*"${flavor}"-*.apk /out/ \
            && if [ "${BUILD_AAB}" = "true" ]; then \
                   flutter build appbundle --release --flavor "${flavor}" \
+                  --build-name="${APP_VERSION}" \
+                  --build-number="${BUILD_NUMBER}" \
+                  --dart-define="APP_VERSION=${APP_VERSION}" \
                   && cp build/app/outputs/bundle/"${flavor}"Release/app-"${flavor}"-release.aab /out/ ; \
               fi ; \
        done \

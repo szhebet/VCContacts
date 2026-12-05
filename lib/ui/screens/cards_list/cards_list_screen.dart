@@ -14,6 +14,7 @@ import '../../../data/services/backup_service.dart';
 import '../../../data/services/export_service.dart';
 import '../../../data/services/qr_card_service.dart';
 import '../../../data/services/whisper_model_service.dart';
+import '../../widgets/about_app_dialog.dart';
 import '../../widgets/business_card_tile.dart';
 import '../../widgets/vcard_qr_dialog.dart';
 import '../camera/camera_screen.dart';
@@ -564,6 +565,10 @@ class _CardsListScreenState extends State<CardsListScreen> {
                 if (v == 'group') await _showGroupingSheet();
                 if (v == 'clear') await _clearQueues();
                 if (v == 'speech') await _setupSpeechModel();
+                if (v == 'about') {
+                  if (!context.mounted) return;
+                  await showAboutAppDialog(context);
+                }
                 if (v == 'verify') {
                   if (!context.mounted) return;
                   await Navigator.of(context).push<void>(
@@ -611,6 +616,10 @@ class _CardsListScreenState extends State<CardsListScreen> {
                   const PopupMenuItem(
                     value: 'verify',
                     child: Text('Режим выверки'),
+                  ),
+                  const PopupMenuItem(
+                    value: 'about',
+                    child: Text('О программе'),
                   ),
                   const PopupMenuDivider(),
                   const PopupMenuItem(

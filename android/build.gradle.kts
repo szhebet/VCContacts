@@ -1,6 +1,16 @@
 allprojects {
+    // flutter_tesseract_ocr 0.4.31 всё ещё просит jcenter в buildscript.
+    // jcenter отдаёт 403, поэтому добавляем Maven Central (repo1) раньше
+    // репозиториев плагина. Это нужно и локальной сборке, и CI.
+    buildscript {
+        repositories {
+            google()
+            maven { url = uri("https://repo1.maven.org/maven2") }
+        }
+    }
     repositories {
         google()
+        maven { url = uri("https://repo1.maven.org/maven2") }
         mavenCentral()
         gradlePluginPortal()
     }

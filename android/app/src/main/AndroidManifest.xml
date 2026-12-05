@@ -42,6 +42,14 @@
         android:name="android.hardware.camera"
         android:required="true" />
 
+    <!-- url_launcher: видимость почтовых клиентов для mailto: в «О программе» -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.SENDTO" />
+            <data android:scheme="mailto" />
+        </intent>
+    </queries>
+
     <application
         android:label="VCContacts"
         android:name=".VcApplication"
