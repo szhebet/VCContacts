@@ -63,6 +63,9 @@ dependencies:
   # --- Резервная копия базы: ZIP с JSON и фотографиями ---
   archive: ^4.5.2
 
+  # --- Выбор ZIP-файла при восстановлении базы ---
+  file_picker: ^8.1.7
+
   # --- Офлайн-распознавание речи: whisper.cpp (вендоренная сборка) ---
   whisper_flutter_new:
     path: third_party/whisper_flutter_new

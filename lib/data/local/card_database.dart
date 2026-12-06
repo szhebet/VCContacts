@@ -13,7 +13,7 @@ class CardDatabase {
   final DatabaseFactory _factory;
 
   static const String dbName = 'vc_contacts.db';
-  static const int dbVersion = 7;
+  static const int dbVersion = 8;
 
   Database? _db;
 
@@ -83,6 +83,9 @@ class CardDatabase {
                 'DEFAULT 0',
               );
             }
+            if (oldVersion < 8) {
+              await _createDuplicateBlocksTable(db);
+            }
           },
         ),
       );
@@ -132,6 +135,26 @@ class CardDatabase {
     // Индексы под штатные сценарии: быстрый поиск и сортировка
     await db.execute('CREATE INDEX idx_cards_name ON cards(fullName)');
     await db.execute('CREATE INDEX idx_cards_updated ON cards(updatedAt)');
+    await _createDuplicateBlocksTable(db);
+  }
+
+  /// Пары карточек, которые пользователь явно пометил как «не дубли».
+  /// Хранятся канонические пары: cardA < cardB.
+  Future<void> _createDuplicateBlocksTable(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS duplicate_blocks (
+        cardA     TEXT NOT NULL,
+        cardB     TEXT NOT NULL,
+        createdAt INTEGER NOT NULL,
+        PRIMARY KEY (cardA, cardB)
+      )
+    ''');
+  }
+
+  /// Ключ пары для сравнения в памяти: порядок id не важен.
+  static String duplicatePairKey(String first, String second) {
+    final ids = [first, second]..sort();
+    return '${ids[0]}\u0000${ids[1]}';
   }
 
   Future<int> insertCard(BusinessCard card, {bool clearMyVcard = false}) async {
@@ -167,7 +190,39 @@ class CardDatabase {
 
   Future<int> deleteCard(String id) async {
     final db = await database;
-    return db.delete('cards', where: 'id = ?', whereArgs: [id]);
+    return db.transaction((txn) async {
+      await txn.delete(
+        'duplicate_blocks',
+        where: 'cardA = ? OR cardB = ?',
+        whereArgs: [id, id],
+      );
+      return txn.delete('cards', where: 'id = ?', whereArgs: [id]);
+    });
+  }
+
+  /// Запоминает, что пара карточек — не дубли.
+  Future<void> addDuplicateBlock(String first, String second) async {
+    final db = await database;
+    final ids = [first, second]..sort();
+    await db.insert(
+      'duplicate_blocks',
+      {
+        'cardA': ids[0],
+        'cardB': ids[1],
+        'createdAt': DateTime.now().millisecondsSinceEpoch,
+      },
+      conflictAlgorithm: ConflictAlgorithm.ignore,
+    );
+  }
+
+  /// Все пары, помеченные пользователем как «не дубли».
+  Future<Set<String>> duplicateBlockKeys() async {
+    final db = await database;
+    final rows = await db.query('duplicate_blocks');
+    return {
+      for (final row in rows)
+        duplicatePairKey(row['cardA'] as String, row['cardB'] as String),
+    };
   }
 
   Future<BusinessCard?> getCardById(String id) async {

@@ -63,6 +63,11 @@ final class ExportException extends AppException {
   const ExportException(super.message, {super.userMessage, super.cause});
 }
 
+/// Ошибка чтения/восстановления резервной копии.
+final class BackupException extends AppException {
+  const BackupException(super.message, {super.userMessage, super.cause});
+}
+
 /// Ошибка выгрузки диагностики OCR.
 final class DiagnosticException extends AppException {
   const DiagnosticException(super.message, {super.userMessage, super.cause});

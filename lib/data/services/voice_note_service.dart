@@ -133,6 +133,24 @@ class VoiceNoteService {
     return target;
   }
 
+  /// Сохраняет готовые байты аудио из ZIP-бэкапа в постоянный каталог
+  /// голосовых заметок. Возвращает новый локальный путь.
+  Future<String> saveImportedNote(
+    Uint8List bytes, {
+    String extension = '.wav',
+  }) async {
+    final dir = await _dir(temp: false);
+    final ext = extension.startsWith('.') ? extension : '.$extension';
+    final file = File(
+      p.join(
+        dir.path,
+        'note_${DateTime.now().microsecondsSinceEpoch}$ext',
+      ),
+    );
+    await file.writeAsBytes(bytes, flush: true);
+    return file.path;
+  }
+
   Future<void> deleteTemp(String? path) async {
     if (path == null || path.isEmpty) return;
     try {

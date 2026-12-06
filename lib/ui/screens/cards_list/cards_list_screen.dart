@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:io';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:image_picker/image_picker.dart';
@@ -10,6 +12,7 @@ import '../../../core/di/injector.dart';
 import '../../../core/errors/app_exceptions.dart';
 import '../../../data/models/business_card.dart';
 import '../../../data/repositories/card_repository.dart';
+import '../../../data/services/backup_restore_service.dart';
 import '../../../data/services/backup_service.dart';
 import '../../../data/services/export_service.dart';
 import '../../../data/services/qr_card_service.dart';
@@ -20,6 +23,7 @@ import '../../widgets/vcard_qr_dialog.dart';
 import '../camera/camera_screen.dart';
 import '../camera/crop_screen.dart';
 import '../detail/card_detail_screen.dart';
+import '../duplicates/duplicate_search_screen.dart';
 import '../edit/edit_card_screen.dart';
 import '../verify/verification_queue_screen.dart';
 import '../verify/verification_screen.dart';
@@ -127,8 +131,119 @@ class _CardsListScreenState extends State<CardsListScreen> {
   /// ZIP уходит в share-sheet — пользователь сохраняет его в облако/на диск,
   /// чтобы восстановить данные после переустановки.
   Future<void> _exportBackup() async {
-    final cards = context.read<CardsListCubit>().state.cards;
+    // Резервная копия — всегда вся база, независимо от поиска.
+    final cards = await sl<CardRepository>().getAll();
     await _runExport(() => sl<BackupService>().shareBackup(cards));
+  }
+
+  /// Экспорт именно текущей выборки: учитывает поисковый запрос.
+  Future<void> _exportFilteredVCard() async {
+    final cards = context.read<CardsListCubit>().state.cards;
+    await _runExport(() => sl<ExportService>().shareVCards(cards));
+  }
+
+  Future<void> _openBackupMenu() async {
+    if (_busy) return;
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.upload_file),
+              title: const Text('Экспортировать базу'),
+              subtitle: const Text('ZIP с фото и голосовыми заметками'),
+              onTap: () => Navigator.pop(ctx, 'export'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.download_outlined),
+              title: const Text('Загрузить базу из ZIP'),
+              subtitle: const Text(
+                'Карточки из резервной копии добавятся в текущую базу',
+              ),
+              onTap: () => Navigator.pop(ctx, 'import'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted) return;
+    if (action == 'export') await _exportBackup();
+    if (action == 'import') await _importBackup();
+  }
+
+  Future<void> _importBackup() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Загрузить базу из ZIP?'),
+        content: const Text(
+          'Карточки из резервной копии будут добавлены в текущую базу. '
+          'Существующие карточки не изменятся. Фото и голосовые заметки '
+          'скопируются в данные приложения.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Отмена'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Выбрать ZIP'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    FilePickerResult? picked;
+    try {
+      picked = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: const ['zip'],
+        withData: true,
+      );
+    } on Object catch (e) {
+      _show('Не удалось открыть выбор файла: $e');
+      return;
+    }
+    if (picked == null || picked.files.isEmpty || !mounted) return;
+
+    setState(() => _busy = true);
+    try {
+      final file = picked.files.single;
+      final bytes = file.bytes ??
+          (file.path == null ? null : await File(file.path!).readAsBytes());
+      if (bytes == null) {
+        throw const BackupException(
+          'Не удалось прочитать выбранный ZIP',
+          userMessage: 'Не удалось прочитать файл базы',
+        );
+      }
+      final result = await sl<BackupRestoreService>().restore(bytes);
+      if (!mounted) return;
+      await context.read<CardsListCubit>().load();
+      if (!mounted) return;
+      final skipped = result.skipped > 0
+          ? ', пропущено: ${result.skipped}'
+          : '';
+      _show('Загружено карточек: ${result.imported}$skipped');
+    } on AppException catch (e) {
+      if (mounted) _show(e.userMessage ?? e.message);
+    } on Object catch (e) {
+      if (mounted) _show('Не удалось загрузить базу: $e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _openDuplicates() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(builder: (_) => const DuplicateSearchScreen()),
+    );
+    if (mounted) await context.read<CardsListCubit>().load();
   }
 
   Future<void> _runExport(Future<void> Function() action) async {
@@ -528,7 +643,11 @@ class _CardsListScreenState extends State<CardsListScreen> {
                 ),
                 onChanged: (q) => context.read<CardsListCubit>().search(q),
               )
-            : const Text('Мои визитки'),
+            : BlocBuilder<CardsListCubit, CardsListState>(
+                builder: (context, state) => Text(
+                  'Контакты: ${state.cards.length}',
+                ),
+              ),
         actions: [
           if (!_searchMode)
             IconButton(
@@ -559,8 +678,10 @@ class _CardsListScreenState extends State<CardsListScreen> {
               enabled: !_busy,
               onSelected: (v) async {
                 if (v == 'create') await _createCard();
-                if (v == 'backup') await _exportBackup();
+                if (v == 'backup') await _openBackupMenu();
+                if (v == 'vcard') await _exportFilteredVCard();
                 if (v == 'csv') await _exportCsv();
+                if (v == 'duplicates') await _openDuplicates();
                 if (v == 'queue') await _openQueue();
                 if (v == 'group') await _showGroupingSheet();
                 if (v == 'clear') await _clearQueues();
@@ -610,12 +731,20 @@ class _CardsListScreenState extends State<CardsListScreen> {
                     child: Text('Экспорт базы (ZIP с фото)'),
                   ),
                   const PopupMenuItem(
+                    value: 'vcard',
+                    child: Text('Экспорт в vCard (текущий фильтр)'),
+                  ),
+                  const PopupMenuItem(
                     value: 'csv',
                     child: Text('Экспорт всех в CSV'),
                   ),
                   const PopupMenuItem(
                     value: 'verify',
                     child: Text('Режим выверки'),
+                  ),
+                  const PopupMenuItem(
+                    value: 'duplicates',
+                    child: Text('Поиск дублей'),
                   ),
                   const PopupMenuItem(
                     value: 'about',

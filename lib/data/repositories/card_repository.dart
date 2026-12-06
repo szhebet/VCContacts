@@ -45,6 +45,18 @@ class CardRepository {
   Future<List<BusinessCard>> getAll({String? query, bool? verified}) =>
       _db.getCards(query: query, verified: verified);
 
+  /// Вставка карточки при восстановлении резервной копии: id и даты уже
+  /// заданы, поэтому saveDraft не подходит.
+  Future<BusinessCard> importCard(BusinessCard card) async {
+    await _db.insertCard(card, clearMyVcard: card.myVcard);
+    return card;
+  }
+
+  Future<void> markDuplicatePairAsNotDuplicate(String first, String second) =>
+      _db.addDuplicateBlock(first, second);
+
+  Future<Set<String>> getDuplicateBlockKeys() => _db.duplicateBlockKeys();
+
   /// Удаляет карточку вместе с её фотографиями в данных приложения.
   Future<void> delete(String id) async {
     final card = await _db.getCardById(id);

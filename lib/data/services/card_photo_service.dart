@@ -282,6 +282,20 @@ class CardPhotoService {
     return file.path;
   }
 
+  /// Сохраняет уже готовые байты фото (например, из ZIP-бэкапа) в каталог
+  /// фотографий приложения. Возвращает новый локальный путь.
+  Future<String> saveImportedImage(
+    Uint8List bytes, {
+    required String prefix,
+    String extension = '.webp',
+  }) async {
+    final dir = await _photosDir();
+    final ext = extension.startsWith('.') ? extension : '.$extension';
+    final file = File(p.join(dir.path, '${prefix}_${_uuid.v4()}$ext'));
+    await file.writeAsBytes(bytes, flush: true);
+    return file.path;
+  }
+
   static Future<Uint8List> _read(String path) async {
     final file = File(path);
     if (!await file.exists()) {

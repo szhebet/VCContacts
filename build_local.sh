@@ -3,10 +3,15 @@
 #  Локальная сборка APK без Docker.
 #
 #  Использование:
-#    ./build_local.sh                 # release, Samsung (по умолчанию)
-#    ./build_local.sh debug           # debug, Samsung
+#    ./build_local.sh                 # debug, Samsung (по умолчанию)
+#    ./build_local.sh test            # analyze + тесты, затем debug APK
+#    ./build_local.sh debug huawei    # debug, Huawei
 #    ./build_local.sh release huawei  # release, Huawei
 #    ./build_local.sh release all     # release, Samsung + Huawei
+#
+#  По умолчанию инструмент собирает debug-вариант — именно его нужно
+#  использовать для локального тестирования. Release собирается только
+#  при явном указании режима.
 #
 #  Версия вычисляется tool/version.sh:
 #    loc-<major>.<minor>.<build>-<hash8>*
@@ -20,8 +25,9 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 
-MODE="${1:-release}"
+MODE="${1:-debug}"
 FLAVOR="${2:-samsung}"
+RUN_TESTS=0
 OUT_DIR="$SCRIPT_DIR/build/app/outputs/flutter-apk"
 APK_DIR="$SCRIPT_DIR/apk"
 
@@ -31,8 +37,12 @@ die() {
 }
 
 case "$MODE" in
+  test)
+    MODE="debug"
+    RUN_TESTS=1
+    ;;
   debug|release) ;;
-  *) die "режим должен быть debug или release" ;;
+  *) die "режим должен быть debug, release или test" ;;
 esac
 case "$FLAVOR" in
   samsung|huawei|all) ;;
@@ -65,6 +75,16 @@ printf '\n==> Версия: %s (versionCode %s)\n' "$APP_VERSION" "$APP_VERSION_
 printf '==> Режим: %s, flavor: %s\n\n' "$MODE" "$FLAVOR"
 
 "$FLUTTER" pub get
+
+if [ "$RUN_TESTS" = 1 ]; then
+  printf '\n==> Анализ и тесты\n'
+  "$FLUTTER" analyze --no-fatal-infos
+  if [ -d test ]; then
+    "$FLUTTER" test --reporter expanded
+  else
+    echo "test/ не публикуется — тесты пропущены"
+  fi
+fi
 
 if [ "$FLAVOR" = "all" ]; then
   FLAVORS=(samsung huawei)

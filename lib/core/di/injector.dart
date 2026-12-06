@@ -6,8 +6,11 @@ import '../../business/scan/scan_queue_cubit.dart';
 import '../../data/local/card_database.dart';
 import '../../data/repositories/card_repository.dart';
 import '../../data/services/block_consensus.dart';
+import '../../data/services/backup_restore_service.dart';
 import '../../data/services/backup_service.dart';
 import '../../data/services/card_detector.dart';
+import '../../data/services/duplicate_rules.dart';
+import '../../data/services/duplicate_service.dart';
 import '../../data/services/card_parser.dart';
 import '../../data/services/card_photo_service.dart';
 import '../../data/services/contact_export_service.dart';
@@ -69,6 +72,17 @@ Future<void> setupDependencies() async {
   sl.registerLazySingleton<ExportService>(ExportService.new);
   sl.registerLazySingleton<BackupService>(BackupService.new);
   sl.registerLazySingleton<VoiceNoteService>(VoiceNoteService.new);
+  sl.registerLazySingleton<BackupRestoreService>(
+    () => BackupRestoreService(
+      repository: sl(),
+      photos: sl(),
+      voiceNotes: sl(),
+    ),
+  );
+  sl.registerLazySingleton<DuplicateDetector>(DuplicateDetector.new);
+  sl.registerLazySingleton<DuplicateService>(
+    () => DuplicateService(sl(), detector: sl()),
+  );
   sl.registerLazySingleton<WhisperModelService>(WhisperModelService.new);
   sl.registerLazySingleton<VoiceNoteTranscriber>(
     () => VoiceNoteTranscriber(models: sl()),

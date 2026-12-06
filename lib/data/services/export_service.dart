@@ -130,6 +130,11 @@ class ExportService {
   static String _csv(String v) =>
       '"${v.replaceAll('"', '""').replaceAll('\n', ' ')}"';
 
+  /// Несколько vCard 3.0 в одном .vcf-файле — стандартный формат для
+  /// импорта в «Контакты», Google Contacts и Apple Contacts.
+  String toVCards(List<BusinessCard> cards) =>
+      cards.map(toVCard).join('\r\n');
+
   /// Сохраняет vCard во временный каталог и открывает share-sheet.
   Future<XFileResult> shareVCard(BusinessCard card) async {
     if (card.isEmpty) {
@@ -141,6 +146,23 @@ class ExportService {
     final file =
         await _writeTemp('${_safeFileName(card.fullName)}.vcf', toVCard(card));
     await _shareFile(file, 'Визитка ${card.fullName}'.trim());
+    return XFileResult(file);
+  }
+
+  /// Сохраняет все переданные карточки одним .vcf и открывает share-sheet.
+  /// Список обычно приходит из текущего отфильтрованного состояния списка.
+  Future<XFileResult> shareVCards(List<BusinessCard> cards) async {
+    if (cards.isEmpty) {
+      throw const ExportException(
+        'Нет карточек для экспорта',
+        userMessage: 'Нет контактов, удовлетворяющих фильтру',
+      );
+    }
+    final file = await _writeTemp(
+      'vc_contacts_${_stamp()}.vcf',
+      toVCards(cards),
+    );
+    await _shareFile(file, 'Экспорт ${cards.length} контактов');
     return XFileResult(file);
   }
 
