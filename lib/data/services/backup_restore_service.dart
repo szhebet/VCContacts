@@ -7,19 +7,18 @@ import 'package:uuid/uuid.dart';
 
 import '../../core/errors/app_exceptions.dart';
 import '../models/business_card.dart';
+import '../models/import_progress.dart';
+import '../models/import_stats.dart';
 import '../repositories/card_repository.dart';
 import 'card_photo_service.dart';
+import 'duplicate_checker.dart';
 import 'voice_note_service.dart';
 
 /// Результат восстановления базы из ZIP.
 class BackupRestoreResult {
-  const BackupRestoreResult({
-    required this.imported,
-    required this.skipped,
-  });
+  const BackupRestoreResult({required this.stats});
 
-  final int imported;
-  final int skipped;
+  final ImportStats stats;
 }
 
 /// Восстановление карточек из ZIP, созданного [BackupService].
@@ -33,17 +32,26 @@ class BackupRestoreService {
     required CardPhotoService photos,
     required VoiceNoteService voiceNotes,
     Uuid? uuid,
+    DuplicateChecker? checker,
   })  : _repository = repository,
         _photos = photos,
         _voiceNotes = voiceNotes,
-        _uuid = uuid ?? const Uuid();
+        _uuid = uuid ?? const Uuid(),
+        _checker = checker ?? DuplicateChecker();
 
   final CardRepository _repository;
   final CardPhotoService _photos;
   final VoiceNoteService _voiceNotes;
   final Uuid _uuid;
+  final DuplicateChecker _checker;
 
-  Future<BackupRestoreResult> restore(Uint8List bytes) async {
+  Future<BackupRestoreResult> restore(
+    Uint8List bytes, {
+    void Function(ImportProgress)? onProgress,
+  }) async {
+    onProgress?.call(const ImportProgress(phase: 'Чтение ZIP…'));
+    await Future<void>.delayed(Duration.zero);
+
     final Archive archive;
     try {
       archive = ZipDecoder().decodeBytes(bytes, verify: true);
@@ -86,28 +94,136 @@ class BackupRestoreService {
       );
     }
 
-    var imported = 0;
-    var skipped = 0;
+    onProgress?.call(ImportProgress(
+      phase: 'Разбор базы…',
+      total: rawCards.length,
+    ));
+
+    final existing = (await _repository.getAll()).toList();
+    final coverage = DuplicateCoverageIndex(_checker, existing);
+    final importedCards = <BusinessCard>[];
+    var duplicates = 0;
+    var total = 0;
+    var processed = 0;
+
     for (final raw in rawCards) {
+      processed++;
       if (raw is! Map) {
-        skipped++;
+        onProgress?.call(ImportProgress(
+          phase: 'Загрузка контактов…',
+          processed: processed,
+          total: rawCards.length,
+        ));
+        if (processed % 25 == 0) await Future<void>.delayed(Duration.zero);
         continue;
       }
+      final Map<String, Object?> map;
       try {
-        final map = raw.cast<String, Object?>();
-        final card = await _restoreCard(archive, map);
-        await _repository.importCard(card);
-        imported++;
+        map = raw.cast<String, Object?>();
       } on Object {
-        skipped++;
+        onProgress?.call(ImportProgress(
+          phase: 'Загрузка контактов…',
+          processed: processed,
+          total: rawCards.length,
+        ));
+        if (processed % 25 == 0) await Future<void>.delayed(Duration.zero);
+        continue;
+      }
+
+      final BusinessCard base;
+      try {
+        base = _parseCard(map);
+      } on Object {
+        onProgress?.call(ImportProgress(
+          phase: 'Загрузка контактов…',
+          processed: processed,
+          total: rawCards.length,
+        ));
+        if (processed % 25 == 0) await Future<void>.delayed(Duration.zero);
+        continue;
+      }
+      total++;
+
+      // Загружаемая карточка полностью покрыта существующей:
+      // не копируем ни карточку, ни её медиа.
+      if (coverage.findCovering(base) != null) {
+        duplicates++;
+      } else {
+        BusinessCard card;
+        try {
+          card = await _restoreMedia(archive, map, base);
+        } on Object {
+          card = base;
+        }
+        try {
+          await _repository.importCard(card);
+          importedCards.add(card);
+          existing.add(card);
+          coverage.add(card);
+        } on Object {
+          // Если одна карточка не записалась, остальные всё равно импортируем.
+        }
+      }
+
+      onProgress?.call(ImportProgress(
+        phase: 'Загрузка контактов…',
+        processed: processed,
+        total: rawCards.length,
+      ));
+      if (processed % 25 == 0) {
+        await Future<void>.delayed(Duration.zero);
       }
     }
-    return BackupRestoreResult(imported: imported, skipped: skipped);
+
+    final potential = _checker.countPotentialDuplicates(
+      imported: importedCards,
+      allCards: existing,
+    );
+    return BackupRestoreResult(
+      stats: ImportStats(
+        total: total,
+        duplicatesSkipped: duplicates,
+        imported: importedCards.length,
+        potentialDuplicates: potential,
+      ),
+    );
   }
 
-  Future<BusinessCard> _restoreCard(
+  BusinessCard _parseCard(Map<String, Object?> map) {
+    final createdAt = _date(map['created_at']) ?? DateTime.now();
+    final updatedAt = _date(map['updated_at']) ?? createdAt;
+
+    return BusinessCard(
+      id: _uuid.v4(),
+      fullName: _str(map['full_name']),
+      position: _str(map['position']),
+      company: _str(map['company']),
+      phone: _str(map['phone']),
+      phoneRaw: _str(map['phone_raw']),
+      extraPhones: _strings(map['extra_phones']),
+      telegram: _str(map['telegram']),
+      email: _str(map['email']),
+      extraEmails: _strings(map['extra_emails']),
+      extraCompanies: _strings(map['extra_companies']),
+      website: _str(map['website']),
+      address: _str(map['address']),
+      notes: _str(map['notes']),
+      tags: BusinessCard.normalizeTags(_strings(map['tags'])),
+      otherText: _str(map['other_text']),
+      event: _str(map['event']),
+      ocrText: _str(map['ocr_text']),
+      voiceNoteDurationMs: _int(map['voice_note_duration_ms']),
+      verified: map['verified'] == true,
+      myVcard: map['my_vcard'] == true,
+      createdAt: createdAt,
+      updatedAt: updatedAt,
+    );
+  }
+
+  Future<BusinessCard> _restoreMedia(
     Archive archive,
     Map<String, Object?> map,
+    BusinessCard base,
   ) async {
     final photos = map['photos'];
     final photoMap = photos is Map
@@ -129,34 +245,10 @@ class BackupRestoreService {
     );
     final voiceNotePath = await _restoreVoice(archive, voiceEntry);
 
-    final createdAt = _date(map['created_at']) ?? DateTime.now();
-    final updatedAt = _date(map['updated_at']) ?? createdAt;
-
-    return BusinessCard(
-      id: _uuid.v4(),
-      fullName: _str(map['full_name']),
-      position: _str(map['position']),
-      company: _str(map['company']),
-      phone: _str(map['phone']),
-      phoneRaw: _str(map['phone_raw']),
-      extraPhones: _strings(map['extra_phones']),
-      telegram: _str(map['telegram']),
-      email: _str(map['email']),
-      website: _str(map['website']),
-      address: _str(map['address']),
-      notes: _str(map['notes']),
-      tags: BusinessCard.normalizeTags(_strings(map['tags'])),
-      otherText: _str(map['other_text']),
-      event: _str(map['event']),
-      ocrText: _str(map['ocr_text']),
+    return base.copyWith(
       cardImagePath: cardImagePath,
       ownerImagePath: ownerImagePath,
       voiceNotePath: voiceNotePath,
-      voiceNoteDurationMs: _int(map['voice_note_duration_ms']),
-      verified: map['verified'] == true,
-      myVcard: map['my_vcard'] == true,
-      createdAt: createdAt,
-      updatedAt: updatedAt,
     );
   }
 

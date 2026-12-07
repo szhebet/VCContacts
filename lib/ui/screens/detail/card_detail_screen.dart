@@ -597,6 +597,11 @@ class _CardDetailScreenState extends State<CardDetailScreen> {
         ),
         actions: [
           IconButton(
+            icon: const Icon(Icons.qr_code_2),
+            tooltip: 'QR-код визитки (vCard 4.0)',
+            onPressed: () => VCardQrDialog.show(context, _card),
+          ),
+          IconButton(
             icon: const Icon(Icons.edit_outlined),
             tooltip: 'Редактировать',
             onPressed: _edit,
@@ -696,19 +701,6 @@ class _CardDetailScreenState extends State<CardDetailScreen> {
                     ),
                   ),
                 ),
-                Positioned(
-                  top: 8,
-                  right: 8,
-                  child: Material(
-                    color: Colors.black54,
-                    shape: const CircleBorder(),
-                    child: IconButton(
-                      tooltip: 'QR-код визитки (vCard 4.0)',
-                      onPressed: () => VCardQrDialog.show(context, _card),
-                      icon: const Icon(Icons.qr_code_2, color: Colors.white),
-                    ),
-                  ),
-                ),
               ],
             ),
             const SizedBox(height: 16),
@@ -723,12 +715,26 @@ class _CardDetailScreenState extends State<CardDetailScreen> {
               value: _card.email,
               onTap: () => _copy(_card.email, 'Email'),
             ),
+          for (var i = 0; i < _card.extraEmails.length; i++)
+            _FieldTile(
+              icon: Icons.mail_outline,
+              label: 'Email ${i + 2}',
+              value: _card.extraEmails[i],
+              onTap: () => _copy(_card.extraEmails[i], 'Email'),
+            ),
           if (_card.company.isNotEmpty)
             _FieldTile(
               icon: Icons.business_outlined,
               label: 'Компания',
               value: _card.company,
               onTap: () => _copy(_card.company, 'Компания'),
+            ),
+          for (var i = 0; i < _card.extraCompanies.length; i++)
+            _FieldTile(
+              icon: Icons.business_outlined,
+              label: 'Компания ${i + 2}',
+              value: _card.extraCompanies[i],
+              onTap: () => _copy(_card.extraCompanies[i], 'Компания'),
             ),
           if (_card.position.isNotEmpty)
             _FieldTile(

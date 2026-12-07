@@ -53,6 +53,12 @@ class ContactExportService {
             company: card.company.trim(),
             title: card.position.trim(),
           ),
+        for (final company in card.extraCompanies)
+          if (company.trim().isNotEmpty)
+            Organization(
+              company: company.trim(),
+              title: card.position.trim(),
+            ),
       ],
       phones: [
         if (card.phone.trim().isNotEmpty)
@@ -67,7 +73,11 @@ class ContactExportService {
             label: SocialMediaLabel.telegram,
           ),
       ],
-      emails: [if (card.email.trim().isNotEmpty) Email(card.email.trim())],
+      emails: [
+        if (card.email.trim().isNotEmpty) Email(card.email.trim()),
+        for (final email in card.extraEmails)
+          if (email.trim().isNotEmpty) Email(email.trim()),
+      ],
       websites: [
         if (card.website.trim().isNotEmpty) Website(card.website.trim()),
       ],

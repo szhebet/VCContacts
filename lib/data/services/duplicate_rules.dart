@@ -11,6 +11,12 @@ abstract class DuplicateRule {
   String get label;
 
   bool matches(BusinessCard first, BusinessCard second);
+
+  /// Ключи для индексного поиска. Карточки с одинаковым непустым ключом
+  /// гарантированно матчатся по этому правилу (например, нормализованный
+  /// телефон или набор слов ФИО). Правило без ключей работает через
+  /// полный перебор пар.
+  Iterable<String> keys(BusinessCard card) => const [];
 }
 
 /// Совпадение ФИО с точностью до перестановки слов.
@@ -30,6 +36,13 @@ class FullNamePermutationRule extends DuplicateRule {
     final b = _nameWords(second.fullName);
     if (a.length < 2 || b.length < 2) return false;
     return a.join('\u0000') == b.join('\u0000');
+  }
+
+  @override
+  Iterable<String> keys(BusinessCard card) {
+    final words = _nameWords(card.fullName);
+    if (words.length < 2) return const [];
+    return ['name:${words.join('\u0000')}'];
   }
 
   static List<String> _nameWords(String value) {
@@ -59,6 +72,10 @@ class SamePhoneRule extends DuplicateRule {
     if (a.isEmpty || b.isEmpty) return false;
     return a.any(b.contains);
   }
+
+  @override
+  Iterable<String> keys(BusinessCard card) =>
+      [for (final phone in _phones(card)) 'phone:$phone'];
 
   static Set<String> _phones(BusinessCard card) {
     final values = <String>[
@@ -122,6 +139,8 @@ class DuplicateCandidate {
       card.telegram,
     }.where((value) => value.trim().isNotEmpty).length;
     if (card.extraPhones.isNotEmpty) count++;
+    if (card.extraEmails.isNotEmpty) count++;
+    if (card.extraCompanies.isNotEmpty) count++;
     if (card.tags.isNotEmpty) count++;
     if (card.cardImagePath != null) count++;
     if (card.voiceNotePath != null) count++;
@@ -141,34 +160,130 @@ class DuplicateDetector {
   final List<DuplicateRule> rules;
 
   /// Возвращает пары, ещё не помеченные пользователем как «не дубли».
+  ///
+  /// Для правил с ключами используется индекс по ключу: 1000 контактов
+  /// с разными телефонами/ФИО не дают ~500 000 полных сравнений.
   List<DuplicateCandidate> findCandidates(
     List<BusinessCard> cards, {
     Set<String> blockedPairs = const {},
   }) {
-    final result = <DuplicateCandidate>[];
-    for (var i = 0; i < cards.length; i++) {
-      for (var j = i + 1; j < cards.length; j++) {
-        final first = cards[i];
-        final second = cards[j];
-        if (first.id == second.id) continue;
-        if (blockedPairs.contains(pairKey(first.id, second.id))) continue;
-        final reasons = [
-          for (final rule in rules)
-            if (rule.matches(first, second)) rule.label,
-        ];
-        if (reasons.isEmpty) continue;
-        result.add(DuplicateCandidate(
-          first: first,
-          second: second,
-          reasons: reasons,
-        ));
+    final found = <String, _PairAccumulator>{};
+    final indexedRules = <DuplicateRule>[];
+    final unindexedRules = <DuplicateRule>[];
+
+    for (final rule in rules) {
+      final canIndex = cards.any((card) => rule.keys(card).isNotEmpty);
+      (canIndex ? indexedRules : unindexedRules).add(rule);
+    }
+
+    for (final rule in indexedRules) {
+      final buckets = <String, List<BusinessCard>>{};
+      for (final card in cards) {
+        for (final key in rule.keys(card).toSet()) {
+          buckets.putIfAbsent(key, () => []).add(card);
+        }
+      }
+      for (final bucket in buckets.values) {
+        for (var i = 0; i < bucket.length; i++) {
+          for (var j = i + 1; j < bucket.length; j++) {
+            _addPair(
+              found,
+              rule,
+              bucket[i],
+              bucket[j],
+              blockedPairs,
+            );
+          }
+        }
+      }
+    }
+
+    // Пользовательские правила без индекса: fallback на полный перебор.
+    for (final rule in unindexedRules) {
+      for (var i = 0; i < cards.length; i++) {
+        for (var j = i + 1; j < cards.length; j++) {
+          _addPair(found, rule, cards[i], cards[j], blockedPairs);
+        }
+      }
+    }
+
+    return [
+      for (final pair in found.values)
+        DuplicateCandidate(
+          first: pair.first,
+          second: pair.second,
+          reasons: pair.reasons.toList(),
+        ),
+    ];
+  }
+
+  /// id карточек, у которых есть хотя бы один потенциальный дубль.
+  /// Используется при импорте для статистики без построения всех пар.
+  Set<String> potentialDuplicateIds(List<BusinessCard> cards) {
+    final result = <String>{};
+    for (final rule in rules) {
+      final canIndex = cards.any((card) => rule.keys(card).isNotEmpty);
+      if (canIndex) {
+        final buckets = <String, Set<String>>{};
+        for (final card in cards) {
+          for (final key in rule.keys(card).toSet()) {
+            buckets.putIfAbsent(key, () => <String>{}).add(card.id);
+          }
+        }
+        for (final ids in buckets.values) {
+          if (ids.length > 1) result.addAll(ids);
+        }
+      } else {
+        for (var i = 0; i < cards.length; i++) {
+          for (var j = i + 1; j < cards.length; j++) {
+            if (rule.matches(cards[i], cards[j])) {
+              result.add(cards[i].id);
+              result.add(cards[j].id);
+            }
+          }
+        }
       }
     }
     return result;
+  }
+
+  static void _addPair(
+    Map<String, _PairAccumulator> found,
+    DuplicateRule rule,
+    BusinessCard first,
+    BusinessCard second,
+    Set<String> blockedPairs,
+  ) {
+    if (first.id == second.id) return;
+    final key = pairKey(first.id, second.id);
+    if (blockedPairs.contains(key)) return;
+    if (!rule.matches(first, second)) return;
+    final existing = found[key];
+    if (existing != null) {
+      existing.reasons.add(rule.label);
+      return;
+    }
+    found[key] = _PairAccumulator(
+      first: first,
+      second: second,
+      reasons: {rule.label},
+    );
   }
 
   static String pairKey(String firstId, String secondId) {
     final ids = [firstId, secondId]..sort();
     return '${ids[0]}\u0000${ids[1]}';
   }
+}
+
+class _PairAccumulator {
+  _PairAccumulator({
+    required this.first,
+    required this.second,
+    required this.reasons,
+  });
+
+  final BusinessCard first;
+  final BusinessCard second;
+  final Set<String> reasons;
 }

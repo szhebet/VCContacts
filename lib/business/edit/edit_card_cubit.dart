@@ -114,6 +114,18 @@ class EditCardCubit extends Cubit<EditCardState> {
     ));
   }
 
+  void setExtraEmails(List<String> emails) {
+    emit(state.copyWith(
+      card: state.card.copyWith(extraEmails: List.unmodifiable(emails)),
+    ));
+  }
+
+  void setExtraCompanies(List<String> companies) {
+    emit(state.copyWith(
+      card: state.card.copyWith(extraCompanies: List.unmodifiable(companies)),
+    ));
+  }
+
   /// Теги для поиска и группировки.
   void setTags(List<String> tags) {
     emit(state.copyWith(card: state.card.copyWith(tags: tags)));

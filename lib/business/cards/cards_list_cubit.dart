@@ -64,8 +64,19 @@ List<CardGroup> groupCards(
       case CardGrouping.none:
         add('', card);
       case CardGrouping.company:
-        final company = card.company.trim();
-        add(company.isEmpty ? 'Без компании' : company, card);
+        final companies = [
+          if (card.company.trim().isNotEmpty) card.company.trim(),
+          ...card.extraCompanies
+              .map((company) => company.trim())
+              .where((company) => company.isNotEmpty),
+        ];
+        if (companies.isEmpty) {
+          add('Без компании', card);
+        } else {
+          for (final company in companies.toSet()) {
+            add(company, card);
+          }
+        }
       case CardGrouping.event:
         final event = card.event.trim();
         add(event.isEmpty ? 'Без мероприятия' : event, card);

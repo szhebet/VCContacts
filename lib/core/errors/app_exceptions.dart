@@ -68,6 +68,11 @@ final class BackupException extends AppException {
   const BackupException(super.message, {super.userMessage, super.cause});
 }
 
+/// Ошибка импорта контактов из vCard.
+final class VCardImportException extends AppException {
+  const VCardImportException(super.message, {super.userMessage, super.cause});
+}
+
 /// Ошибка выгрузки диагностики OCR.
 final class DiagnosticException extends AppException {
   const DiagnosticException(super.message, {super.userMessage, super.cause});

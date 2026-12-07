@@ -19,6 +19,10 @@ class VCardQrDialog extends StatelessWidget {
   /// отбрасываются, чтобы код оставался читаемым.
   static const int _maxBytes = 2200;
 
+  /// Для очень длинной карточки используем коррекцию L: она вмещает больше
+  /// данных (до ~2950 байт), хотя и менее устойчива к повреждениям.
+  static const int _maxBytesLowCorrection = 2900;
+
   static Future<void> show(BuildContext context, BusinessCard card) {
     return showDialog<void>(
       context: context,
@@ -28,24 +32,31 @@ class VCardQrDialog extends StatelessWidget {
 
   String get _data {
     final exporter = ExportService();
-    var data = exporter.toVCard4(card);
-    if (utf8.encode(data).length > _maxBytes) {
-      data = exporter.toVCard4(card, includeNotes: false);
-    }
-    if (utf8.encode(data).length > _maxBytes) {
-      data = exporter.toVCard4(
+    // Постепенно сокращаем необязательные данные, чтобы QR оставался
+    // читаемым. Основные имя/компания/телефон/email сохраняются всегда.
+    final attempts = [
+      exporter.toVCard4(card),
+      exporter.toVCard4(card, includeExtras: false),
+      exporter.toVCard4(
         card,
-        includeNotes: false,
-        includeTags: false,
-      );
+        includeExtras: false,
+        includeWebsite: false,
+        includeAddress: false,
+        includePosition: false,
+      ),
+    ];
+    for (final data in attempts) {
+      if (utf8.encode(data).length <= _maxBytes) return data;
     }
-    return data;
+    return attempts.last;
   }
 
   @override
   Widget build(BuildContext context) {
     final data = _data;
-    final tooLong = utf8.encode(data).length > _maxBytes;
+    final dataBytes = utf8.encode(data).length;
+    final tooLong = dataBytes > _maxBytesLowCorrection;
+    final useLowCorrection = dataBytes > _maxBytes;
     return AlertDialog(
       title: const Row(
         children: [
@@ -81,7 +92,9 @@ class VCardQrDialog extends StatelessWidget {
                       version: QrVersions.auto,
                       size: qrSize,
                       backgroundColor: Colors.white,
-                      errorCorrectionLevel: QrErrorCorrectLevel.M,
+                      errorCorrectionLevel: useLowCorrection
+                          ? QrErrorCorrectLevel.L
+                          : QrErrorCorrectLevel.M,
                     ),
                   ),
                 const SizedBox(height: 12),

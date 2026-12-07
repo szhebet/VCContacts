@@ -13,7 +13,7 @@ class CardDatabase {
   final DatabaseFactory _factory;
 
   static const String dbName = 'vc_contacts.db';
-  static const int dbVersion = 8;
+  static const int dbVersion = 9;
 
   Database? _db;
 
@@ -86,6 +86,16 @@ class CardDatabase {
             if (oldVersion < 8) {
               await _createDuplicateBlocksTable(db);
             }
+            if (oldVersion < 9) {
+              await db.execute(
+                'ALTER TABLE cards ADD COLUMN extraEmails TEXT NOT NULL '
+                "DEFAULT '[]'",
+              );
+              await db.execute(
+                'ALTER TABLE cards ADD COLUMN extraCompanies TEXT NOT NULL '
+                "DEFAULT '[]'",
+              );
+            }
           },
         ),
       );
@@ -114,6 +124,8 @@ class CardDatabase {
         extraPhones TEXT NOT NULL DEFAULT '[]',
         telegram  TEXT NOT NULL DEFAULT '',
         email     TEXT NOT NULL DEFAULT '',
+        extraEmails TEXT NOT NULL DEFAULT '[]',
+        extraCompanies TEXT NOT NULL DEFAULT '[]',
         website   TEXT NOT NULL DEFAULT '',
         address   TEXT NOT NULL DEFAULT '',
         notes     TEXT NOT NULL DEFAULT '',

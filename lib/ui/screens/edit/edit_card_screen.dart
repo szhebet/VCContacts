@@ -83,6 +83,8 @@ class _EditCardScreenState extends State<EditCardScreen> {
   late final TextEditingController _telegram;
   late final TextEditingController _tags;
   final List<TextEditingController> _extraPhones = [];
+  final List<TextEditingController> _extraEmails = [];
+  final List<TextEditingController> _extraCompanies = [];
 
   /// Файлы, созданные на этом экране (фото WebP, голосовые WAV), и исходные
   /// файлы карточки. При сохранении удаляем заменённые, при отказе — все
@@ -120,6 +122,12 @@ class _EditCardScreenState extends State<EditCardScreen> {
     for (final phone in d.extraPhones) {
       _extraPhones.add(TextEditingController(text: phone));
     }
+    for (final email in d.extraEmails) {
+      _extraEmails.add(TextEditingController(text: email));
+    }
+    for (final company in d.extraCompanies) {
+      _extraCompanies.add(TextEditingController(text: company));
+    }
     if (d.cardImagePath != null) _originalPhotos.add(d.cardImagePath!);
     if (d.ownerImagePath != null) _originalPhotos.add(d.ownerImagePath!);
     if (d.voiceNotePath != null) _originalVoiceNotes.add(d.voiceNotePath!);
@@ -145,6 +153,8 @@ class _EditCardScreenState extends State<EditCardScreen> {
       _telegram,
       _tags,
       ..._extraPhones,
+      ..._extraEmails,
+      ..._extraCompanies,
     ]) {
       c.dispose();
     }
@@ -156,6 +166,14 @@ class _EditCardScreenState extends State<EditCardScreen> {
     _cubit
       ..setExtraPhones([
         for (final c in _extraPhones)
+          if (c.text.trim().isNotEmpty) c.text.trim(),
+      ])
+      ..setExtraEmails([
+        for (final c in _extraEmails)
+          if (c.text.trim().isNotEmpty) c.text.trim(),
+      ])
+      ..setExtraCompanies([
+        for (final c in _extraCompanies)
           if (c.text.trim().isNotEmpty) c.text.trim(),
       ])
       ..updateField(CardField.fullName, _name.text)
@@ -545,6 +563,14 @@ class _EditCardScreenState extends State<EditCardScreen> {
           [for (final c in _extraPhones) c.text.trim()],
           d.extraPhones,
         ) ||
+        !_samePhones(
+          [for (final c in _extraEmails) c.text.trim()],
+          d.extraEmails,
+        ) ||
+        !_samePhones(
+          [for (final c in _extraCompanies) c.text.trim()],
+          d.extraCompanies,
+        ) ||
         _cubit.state.card.cardImagePath != d.cardImagePath ||
         _cubit.state.card.ownerImagePath != d.ownerImagePath ||
         _cubit.state.card.voiceNotePath != d.voiceNotePath ||
@@ -837,6 +863,44 @@ class _EditCardScreenState extends State<EditCardScreen> {
     _syncExtraPhones();
   }
 
+  void _addExtraEmail() {
+    setState(() => _extraEmails.add(TextEditingController()));
+    _syncExtraEmails();
+  }
+
+  void _syncExtraEmails() {
+    _cubit.setExtraEmails([
+      for (final c in _extraEmails)
+        if (c.text.trim().isNotEmpty) c.text.trim(),
+    ]);
+  }
+
+  void _removeExtraEmail(int index) {
+    setState(() {
+      _extraEmails.removeAt(index).dispose();
+    });
+    _syncExtraEmails();
+  }
+
+  void _addExtraCompany() {
+    setState(() => _extraCompanies.add(TextEditingController()));
+    _syncExtraCompanies();
+  }
+
+  void _syncExtraCompanies() {
+    _cubit.setExtraCompanies([
+      for (final c in _extraCompanies)
+        if (c.text.trim().isNotEmpty) c.text.trim(),
+    ]);
+  }
+
+  void _removeExtraCompany(int index) {
+    setState(() {
+      _extraCompanies.removeAt(index).dispose();
+    });
+    _syncExtraCompanies();
+  }
+
   @override
   Widget build(BuildContext context) {
     return BlocConsumer<EditCardCubit, EditCardState>(
@@ -945,7 +1009,39 @@ class _EditCardScreenState extends State<EditCardScreen> {
                             onChanged: (v) =>
                                 _cubit.updateField(CardField.company, v),
                           ),
-                          const SizedBox(height: 14),
+                          for (var i = 0; i < _extraCompanies.length; i++)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 14),
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.end,
+                                children: [
+                                  Expanded(
+                                    child: EditableField(
+                                      label: 'Компания ${i + 2}',
+                                      controller: _extraCompanies[i],
+                                      ocrText: _ocrText,
+                                      onChanged: (_) => _syncExtraCompanies(),
+                                    ),
+                                  ),
+                                  IconButton(
+                                    tooltip: 'Удалить компанию',
+                                    onPressed: () => _removeExtraCompany(i),
+                                    icon: const Icon(
+                                        Icons.remove_circle_outline,
+                                        color: Colors.black45),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          Align(
+                            alignment: Alignment.centerLeft,
+                            child: TextButton.icon(
+                              onPressed: _addExtraCompany,
+                              icon: const Icon(Icons.add, size: 18),
+                              label: const Text('Добавить компанию'),
+                            ),
+                          ),
+                          const SizedBox(height: 6),
                           EditableField(
                             label: 'Телефон',
                             controller: _phone,
@@ -996,7 +1092,40 @@ class _EditCardScreenState extends State<EditCardScreen> {
                             onChanged: (v) =>
                                 _cubit.updateField(CardField.email, v),
                           ),
-                          const SizedBox(height: 14),
+                          for (var i = 0; i < _extraEmails.length; i++)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 14),
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.end,
+                                children: [
+                                  Expanded(
+                                    child: EditableField(
+                                      label: 'Email ${i + 2}',
+                                      controller: _extraEmails[i],
+                                      keyboardType: TextInputType.emailAddress,
+                                      ocrText: _ocrText,
+                                      onChanged: (_) => _syncExtraEmails(),
+                                    ),
+                                  ),
+                                  IconButton(
+                                    tooltip: 'Удалить email',
+                                    onPressed: () => _removeExtraEmail(i),
+                                    icon: const Icon(
+                                        Icons.remove_circle_outline,
+                                        color: Colors.black45),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          Align(
+                            alignment: Alignment.centerLeft,
+                            child: TextButton.icon(
+                              onPressed: _addExtraEmail,
+                              icon: const Icon(Icons.add, size: 18),
+                              label: const Text('Добавить email'),
+                            ),
+                          ),
+                          const SizedBox(height: 6),
                           EditableField(
                             label: 'Telegram',
                             controller: _telegram,

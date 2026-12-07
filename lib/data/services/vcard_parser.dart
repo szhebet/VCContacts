@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import '../models/business_card.dart';
 
 /// Разбор vCard 3.0/4.0 из QR-кода в черновик визитки.
@@ -7,6 +9,26 @@ import '../models/business_card.dart';
 /// и догадок по фото здесь нет.
 class VCardParser {
   const VCardParser();
+
+  /// Разбирает файл с одним или несколькими vCard (например, экспорт
+  /// нескольких контактов из Google/Apple Contacts).
+  List<BusinessCard> parseAll(String raw) {
+    final text = _unfold(raw);
+    final result = <BusinessCard>[];
+    final blocks = RegExp(
+      r'BEGIN:VCARD[\s\S]*?END:VCARD',
+      caseSensitive: false,
+    ).allMatches(text);
+    for (final block in blocks) {
+      final card = parse(block.group(0)!);
+      if (card != null) result.add(card);
+    }
+    if (result.isEmpty) {
+      final card = parse(text);
+      if (card != null) result.add(card);
+    }
+    return result;
+  }
 
   BusinessCard? parse(String raw) {
     final text = _unfold(raw).trim();
@@ -22,16 +44,21 @@ class VCardParser {
       final left = line.substring(0, colon);
       final name = left.split(';').first.trim().toUpperCase();
       if (name.isEmpty) continue;
-      props.putIfAbsent(name, () => []).add(line.substring(colon + 1));
+      final value = _decodePropertyValue(line.substring(colon + 1), left);
+      props.putIfAbsent(name, () => []).add(value);
     }
 
     final fn = _firstValue(props, 'FN')?.trim() ?? '';
     final fullName = fn.isNotEmpty ? fn : _formatName(_first(props, 'N'));
-    final orgParts = _components(_first(props, 'ORG'), ';');
-    final company = orgParts.firstWhere(
-      (p) => p.trim().isNotEmpty,
-      orElse: () => '',
-    );
+    final companies = <String>[
+      for (final rawOrg in props['ORG'] ?? const <String>[])
+        _components(rawOrg, ';').firstWhere(
+          (p) => p.trim().isNotEmpty,
+          orElse: () => '',
+        ),
+    ].where((company) => company.trim().isNotEmpty).toList();
+    final company = companies.isNotEmpty ? companies.first : '';
+    final extraCompanies = companies.skip(1).toList();
     final position = _firstValue(props, 'TITLE')?.trim() ?? '';
 
     final phoneValues = <String>[];
@@ -77,6 +104,8 @@ class VCardParser {
       extraPhones: phoneValues.skip(1).toList(),
       telegram: telegram,
       email: emails.isNotEmpty ? emails.first : '',
+      extraEmails: emails.skip(1).toList(),
+      extraCompanies: extraCompanies,
       website: websites.isNotEmpty ? websites.first : '',
       address: _formatAddress(_first(props, 'ADR')),
       notes: note,
@@ -95,6 +124,8 @@ class VCardParser {
       card.phoneRaw.trim().isNotEmpty ||
       card.extraPhones.isNotEmpty ||
       card.email.trim().isNotEmpty ||
+      card.extraEmails.isNotEmpty ||
+      card.extraCompanies.isNotEmpty ||
       card.website.trim().isNotEmpty ||
       card.address.trim().isNotEmpty ||
       card.notes.trim().isNotEmpty ||
@@ -111,9 +142,69 @@ class VCardParser {
     return raw == null ? null : _unescape(raw);
   }
 
+  /// vCard 2.1 с кодировкой QUOTED-PRINTABLE:
+  ///
+  ///   FN;CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:=D0=90=D0=BB...
+  ///
+  /// Сначала декодируем =XX в байты, затем применяем CHARSET.
+  static String _decodePropertyValue(String raw, String attributes) {
+    final params = <String, String>{};
+    for (final part in attributes.split(';').skip(1)) {
+      final equal = part.indexOf('=');
+      if (equal <= 0) continue;
+      final key = part.substring(0, equal).trim().toUpperCase();
+      final value = part
+          .substring(equal + 1)
+          .trim()
+          .replaceAll('"', '')
+          .toUpperCase();
+      if (key.isNotEmpty && value.isNotEmpty) params[key] = value;
+    }
+
+    final isQuotedPrintable =
+        (params['ENCODING'] ?? '').contains('QUOTED-PRINTABLE') ||
+            attributes.toUpperCase().contains('QUOTED-PRINTABLE');
+    if (!isQuotedPrintable) return raw;
+
+    final bytes = _decodeQuotedPrintable(raw);
+    return _decodeBytes(bytes, params['CHARSET']);
+  }
+
+  static List<int> _decodeQuotedPrintable(String value) {
+    // Мягкий перенос строки в QP: физическая строка заканчивается '='.
+    final text = value.replaceAll('=\n', '');
+    final bytes = <int>[];
+    for (var i = 0; i < text.length; i++) {
+      final ch = text[i];
+      if (ch == '=' && i + 2 < text.length) {
+        final code = int.tryParse(text.substring(i + 1, i + 3), radix: 16);
+        if (code != null) {
+          bytes.add(code);
+          i += 2;
+          continue;
+        }
+      }
+      // QP-значения обычно ASCII, но на всякий случай не теряем символы.
+      bytes.addAll(utf8.encode(ch));
+    }
+    return bytes;
+  }
+
+  static String _decodeBytes(List<int> bytes, String? charset) {
+    final normalized = (charset ?? '').toUpperCase();
+    if (normalized == 'ISO-8859-1' ||
+        normalized == 'ISO8859-1' ||
+        normalized == 'LATIN1') {
+      return latin1.decode(bytes, allowInvalid: true);
+    }
+    return utf8.decode(bytes, allowMalformed: true);
+  }
+
   /// vCard может переносить длинные строки: CRLF + пробел/таб.
+  /// Отдельно обрабатываем мягкий перенос QP (`=` + CRLF).
   static String _unfold(String raw) {
-    final text = raw.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
+    var text = raw.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
+    text = text.replaceAll('=\n', '');
     return text.replaceAll(RegExp(r'\n[ \t]'), '');
   }
 

@@ -18,6 +18,8 @@ class BusinessCard {
     this.extraPhones = const [], // дополнительные номера (как на визитке)
     this.telegram = '', // @username или ссылка t.me/...
     this.email = '',
+    this.extraEmails = const [], // дополнительные email
+    this.extraCompanies = const [], // дополнительные компании
     this.website = '',
     this.address = '',
     this.notes = '',
@@ -54,6 +56,13 @@ class BusinessCard {
   final String telegram;
 
   final String email;
+
+  /// Дополнительные email (например, после объединения дублей).
+  final List<String> extraEmails;
+
+  /// Дополнительные компании сотрудника.
+  final List<String> extraCompanies;
+
   final String website;
   final String address;
   final String notes;
@@ -104,7 +113,9 @@ class BusinessCard {
       phone.trim().isEmpty &&
       extraPhones.isEmpty &&
       telegram.trim().isEmpty &&
-      email.trim().isEmpty;
+      email.trim().isEmpty &&
+      extraEmails.isEmpty &&
+      extraCompanies.isEmpty;
 
   /// Человекочитаемое отображение: Имя или компания или телефон.
   String get displayTitle {
@@ -131,6 +142,7 @@ class BusinessCard {
     return has(fullName) ||
         has(position) ||
         has(company) ||
+        extraCompanies.any(has) ||
         has(event) ||
         has(phone) ||
         has(phoneRaw) ||
@@ -138,6 +150,7 @@ class BusinessCard {
         has(telegram) ||
         tags.any(has) ||
         has(email) ||
+        extraEmails.any(has) ||
         has(website) ||
         has(address);
   }
@@ -162,6 +175,8 @@ class BusinessCard {
     List<String>? extraPhones,
     String? telegram,
     String? email,
+    List<String>? extraEmails,
+    List<String>? extraCompanies,
     String? website,
     String? address,
     String? notes,
@@ -193,6 +208,8 @@ class BusinessCard {
       extraPhones: extraPhones ?? this.extraPhones,
       telegram: telegram ?? this.telegram,
       email: email ?? this.email,
+      extraEmails: extraEmails ?? this.extraEmails,
+      extraCompanies: extraCompanies ?? this.extraCompanies,
       website: website ?? this.website,
       address: address ?? this.address,
       notes: notes ?? this.notes,
@@ -228,6 +245,8 @@ class BusinessCard {
         'extraPhones': jsonEncode(extraPhones),
         'telegram': telegram,
         'email': email,
+        'extraEmails': jsonEncode(extraEmails),
+        'extraCompanies': jsonEncode(extraCompanies),
         'website': website,
         'address': address,
         'notes': notes,
@@ -256,6 +275,8 @@ class BusinessCard {
         extraPhones: _decodePhones(map['extraPhones']),
         telegram: (map['telegram'] as String?) ?? '',
         email: (map['email'] as String?) ?? '',
+        extraEmails: _decodePhones(map['extraEmails']),
+        extraCompanies: _decodePhones(map['extraCompanies']),
         website: (map['website'] as String?) ?? '',
         address: (map['address'] as String?) ?? '',
         notes: (map['notes'] as String?) ?? '',
@@ -330,6 +351,8 @@ class BusinessCard {
           listEquals(extraPhones, other.extraPhones) &&
           telegram == other.telegram &&
           email == other.email &&
+          listEquals(extraEmails, other.extraEmails) &&
+          listEquals(extraCompanies, other.extraCompanies) &&
           website == other.website &&
           address == other.address &&
           notes == other.notes &&
@@ -358,6 +381,8 @@ class BusinessCard {
         Object.hashAll(extraPhones),
         telegram,
         email,
+        Object.hashAll(extraEmails),
+        Object.hashAll(extraCompanies),
         website,
         address,
         notes,

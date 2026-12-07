@@ -11,14 +11,18 @@ import '../../../business/scan/scan_queue_cubit.dart';
 import '../../../core/di/injector.dart';
 import '../../../core/errors/app_exceptions.dart';
 import '../../../data/models/business_card.dart';
+import '../../../data/models/import_progress.dart';
 import '../../../data/repositories/card_repository.dart';
 import '../../../data/services/backup_restore_service.dart';
 import '../../../data/services/backup_service.dart';
 import '../../../data/services/export_service.dart';
 import '../../../data/services/qr_card_service.dart';
+import '../../../data/services/vcard_import_service.dart';
 import '../../../data/services/whisper_model_service.dart';
 import '../../widgets/about_app_dialog.dart';
 import '../../widgets/business_card_tile.dart';
+import '../../widgets/import_progress_dialog.dart';
+import '../../widgets/import_stats_dialog.dart';
 import '../../widgets/vcard_qr_dialog.dart';
 import '../camera/camera_screen.dart';
 import '../camera/crop_screen.dart';
@@ -142,6 +146,106 @@ class _CardsListScreenState extends State<CardsListScreen> {
     await _runExport(() => sl<ExportService>().shareVCards(cards));
   }
 
+  Future<void> _openVCardMenu() async {
+    if (_busy) return;
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.upload_file),
+              title: const Text('Экспортировать в vCard'),
+              subtitle: const Text(
+                'Все контакты, удовлетворяющие текущему фильтру',
+              ),
+              onTap: () => Navigator.pop(ctx, 'export'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.download_outlined),
+              title: const Text('Загрузить из vCard'),
+              subtitle: const Text(
+                'Добавить один или несколько контактов из .vcf',
+              ),
+              onTap: () => Navigator.pop(ctx, 'import'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted) return;
+    if (action == 'export') await _exportFilteredVCard();
+    if (action == 'import') await _importVCard();
+  }
+
+  Future<void> _importVCard() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Загрузить контакты из vCard?'),
+        content: const Text(
+          'Контакты из .vcf будут добавлены в текущую базу. '
+          'Существующие карточки не изменятся.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Отмена'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Выбрать .vcf'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    FilePickerResult? picked;
+    try {
+      picked = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: const ['vcf', 'vcard'],
+        withData: true,
+      );
+    } on Object catch (e) {
+      _show('Не удалось открыть выбор файла: $e');
+      return;
+    }
+    if (picked == null || picked.files.isEmpty || !mounted) return;
+
+    setState(() => _busy = true);
+    try {
+      final file = picked.files.single;
+      final bytes = file.bytes ??
+          (file.path == null ? null : await File(file.path!).readAsBytes());
+      if (bytes == null) {
+        throw const VCardImportException(
+          'Не удалось прочитать выбранный vCard-файл',
+          userMessage: 'Не удалось прочитать файл vCard',
+        );
+      }
+      final result = await _withImportProgress<VCardImportResult>(
+        action: (onProgress) => sl<VCardImportService>().importBytes(
+          bytes,
+          onProgress: onProgress,
+        ),
+      );
+      if (!mounted) return;
+      await context.read<CardsListCubit>().load();
+      if (!mounted) return;
+      await showImportStatsDialog(context, result.stats);
+    } on AppException catch (e) {
+      if (mounted) _show(e.userMessage ?? e.message);
+    } on Object catch (e) {
+      if (mounted) _show('Не удалось загрузить контакты: $e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _openBackupMenu() async {
     if (_busy) return;
     final action = await showModalBottomSheet<String>(
@@ -222,14 +326,16 @@ class _CardsListScreenState extends State<CardsListScreen> {
           userMessage: 'Не удалось прочитать файл базы',
         );
       }
-      final result = await sl<BackupRestoreService>().restore(bytes);
+      final result = await _withImportProgress<BackupRestoreResult>(
+        action: (onProgress) => sl<BackupRestoreService>().restore(
+          bytes,
+          onProgress: onProgress,
+        ),
+      );
       if (!mounted) return;
       await context.read<CardsListCubit>().load();
       if (!mounted) return;
-      final skipped = result.skipped > 0
-          ? ', пропущено: ${result.skipped}'
-          : '';
-      _show('Загружено карточек: ${result.imported}$skipped');
+      await showImportStatsDialog(context, result.stats);
     } on AppException catch (e) {
       if (mounted) _show(e.userMessage ?? e.message);
     } on Object catch (e) {
@@ -244,6 +350,35 @@ class _CardsListScreenState extends State<CardsListScreen> {
       MaterialPageRoute(builder: (_) => const DuplicateSearchScreen()),
     );
     if (mounted) await context.read<CardsListCubit>().load();
+  }
+
+  /// Выполняет импорт, показывая модальный прогресс. Закрывается только
+  /// после завершения (успеха или ошибки).
+  Future<T> _withImportProgress<T>({
+    required Future<T> Function(void Function(ImportProgress)) action,
+  }) async {
+    final progress = ValueNotifier<ImportProgress>(
+      const ImportProgress(phase: 'Подготовка…'),
+    );
+    BuildContext? dialogContext;
+    unawaited(showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) {
+        dialogContext = ctx;
+        return ImportProgressDialog(progress: progress);
+      },
+    ));
+    // Даём диалогу отрисоваться до начала тяжёлой работы.
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    try {
+      return await action((value) => progress.value = value);
+    } finally {
+      final ctx = dialogContext;
+      if (ctx != null && ctx.mounted) {
+        Navigator.of(ctx).pop();
+      }
+    }
   }
 
   Future<void> _runExport(Future<void> Function() action) async {
@@ -483,16 +618,17 @@ class _CardsListScreenState extends State<CardsListScreen> {
     await showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
+      isScrollControlled: true,
       builder: (ctx) {
         final cubit = context.read<CardsListCubit>();
         return SafeArea(
           child: BlocBuilder<CardsListCubit, CardsListState>(
-            builder: (context, state) => Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+            builder: (context, state) => ListView(
+              shrinkWrap: true,
+              padding: const EdgeInsets.only(bottom: 12),
               children: [
                 const Padding(
-                  padding: EdgeInsets.fromLTRB(20, 4, 20, 8),
+                  padding: EdgeInsets.fromLTRB(20, 4, 20, 4),
                   child: Text(
                     'Сортировка',
                     style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
@@ -505,10 +641,37 @@ class _CardsListScreenState extends State<CardsListScreen> {
                     title: Text(sort.label),
                     onChanged: (value) {
                       if (value != null) cubit.setSort(value);
-                      Navigator.of(ctx).pop();
                     },
                   ),
-                const SizedBox(height: 8),
+                const Divider(height: 16),
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(20, 4, 20, 4),
+                  child: Text(
+                    'Группировка',
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+                  ),
+                ),
+                for (final grouping in CardGrouping.values)
+                  RadioListTile<CardGrouping>(
+                    value: grouping,
+                    groupValue: state.grouping,
+                    title: Text(grouping.label),
+                    onChanged: (value) {
+                      if (value == null) return;
+                      if (value != cubit.state.grouping) {
+                        // При смене режима группы снова свёрнуты.
+                        setState(() => _toggledGroups.clear());
+                      }
+                      cubit.setGrouping(value);
+                    },
+                  ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+                  child: FilledButton(
+                    onPressed: () => Navigator.of(ctx).pop(),
+                    child: const Text('Готово'),
+                  ),
+                ),
               ],
             ),
           ),
@@ -669,7 +832,7 @@ class _CardsListScreenState extends State<CardsListScreen> {
           ),
           IconButton(
             icon: const Icon(Icons.sort),
-            tooltip: 'Сортировка',
+            tooltip: 'Сортировка и группировка',
             onPressed: _busy ? null : _showSortSheet,
           ),
           if (!_searchMode)
@@ -679,7 +842,7 @@ class _CardsListScreenState extends State<CardsListScreen> {
               onSelected: (v) async {
                 if (v == 'create') await _createCard();
                 if (v == 'backup') await _openBackupMenu();
-                if (v == 'vcard') await _exportFilteredVCard();
+                if (v == 'vcard') await _openVCardMenu();
                 if (v == 'csv') await _exportCsv();
                 if (v == 'duplicates') await _openDuplicates();
                 if (v == 'queue') await _openQueue();
@@ -732,7 +895,7 @@ class _CardsListScreenState extends State<CardsListScreen> {
                   ),
                   const PopupMenuItem(
                     value: 'vcard',
-                    child: Text('Экспорт в vCard (текущий фильтр)'),
+                    child: Text('vCard (экспорт/загрузка)'),
                   ),
                   const PopupMenuItem(
                     value: 'csv',

@@ -121,6 +121,8 @@ class BackupService {
         'extra_phones': card.extraPhones,
         'telegram': card.telegram,
         'email': card.email,
+        'extra_emails': card.extraEmails,
+        'extra_companies': card.extraCompanies,
         'website': card.website,
         'address': card.address,
         'notes': card.notes,

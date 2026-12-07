@@ -9,6 +9,7 @@ import '../../data/services/block_consensus.dart';
 import '../../data/services/backup_restore_service.dart';
 import '../../data/services/backup_service.dart';
 import '../../data/services/card_detector.dart';
+import '../../data/services/duplicate_checker.dart';
 import '../../data/services/duplicate_rules.dart';
 import '../../data/services/duplicate_service.dart';
 import '../../data/services/card_parser.dart';
@@ -24,6 +25,7 @@ import '../../data/services/qr_card_service.dart';
 import '../../data/services/scan_background_service.dart';
 import '../../data/services/scan_queue_store.dart';
 import '../../data/services/tesseract_engine.dart';
+import '../../data/services/vcard_import_service.dart';
 import '../../data/services/vcard_parser.dart';
 import '../../data/services/voice_note_service.dart';
 import '../../data/services/voice_note_transcriber.dart';
@@ -40,6 +42,9 @@ Future<void> setupDependencies() async {
     () => CardRepository(sl(), photos: sl(), voiceNotes: sl()),
   );
   sl.registerLazySingleton<VCardParser>(VCardParser.new);
+  sl.registerLazySingleton<VCardImportService>(
+    () => VCardImportService(sl(), parser: sl(), checker: sl()),
+  );
   sl.registerLazySingleton<QrCardService>(
     () => QrCardService(repository: sl(), parser: sl()),
   );
@@ -77,9 +82,13 @@ Future<void> setupDependencies() async {
       repository: sl(),
       photos: sl(),
       voiceNotes: sl(),
+      checker: sl(),
     ),
   );
   sl.registerLazySingleton<DuplicateDetector>(DuplicateDetector.new);
+  sl.registerLazySingleton<DuplicateChecker>(
+    () => DuplicateChecker(detector: sl()),
+  );
   sl.registerLazySingleton<DuplicateService>(
     () => DuplicateService(sl(), detector: sl()),
   );

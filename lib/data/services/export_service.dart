@@ -25,6 +25,9 @@ class ExportService {
       'FN:${card.fullName.trim()}',
       if (card.company.trim().isNotEmpty)
         'ORG:${card.company.trim().replaceAll(',', '\\,')}',
+      for (final company in card.extraCompanies)
+        if (company.trim().isNotEmpty)
+          'ORG:${company.trim().replaceAll(',', '\\,')}',
       if (card.position.trim().isNotEmpty)
         'TITLE:${card.position.trim().replaceAll(',', '\\,')}',
       if (card.phone.trim().isNotEmpty) 'TEL;TYPE=CELL:${card.phone.trim()}',
@@ -33,13 +36,13 @@ class ExportService {
       if (card.telegram.trim().isNotEmpty) 'X-TELEGRAM:${card.telegram.trim()}',
       if (card.email.trim().isNotEmpty)
         'EMAIL;TYPE=INTERNET:${card.email.trim()}',
+      for (final email in card.extraEmails)
+        if (email.trim().isNotEmpty)
+          'EMAIL;TYPE=INTERNET:${email.trim()}',
       if (card.website.trim().isNotEmpty) 'URL:${card.website.trim()}',
       if (card.address.trim().isNotEmpty)
         'ADR;TYPE=WORK:;;${card.address.trim().replaceAll(',', '\\,')};;;;',
-      if (card.notes.trim().isNotEmpty)
-        'NOTE:${card.notes.trim().replaceAll('\n', '\\n')}',
-      if (card.tags.isNotEmpty)
-        'CATEGORIES:${card.tags.map((t) => t.replaceAll(',', '\\,')).join(',')}',
+      // Заметки и теги намеренно не передаются в vCard.
       'REV:${DateTime.now().toIso8601String()}',
       'END:VCARD',
     ];
@@ -50,8 +53,10 @@ class ExportService {
   /// (`TEL;VALUE=uri:tel:...`) и поддержкой CATEGORIES для тегов.
   String toVCard4(
     BusinessCard card, {
-    bool includeNotes = true,
-    bool includeTags = true,
+    bool includeExtras = true,
+    bool includeWebsite = true,
+    bool includeAddress = true,
+    bool includePosition = true,
   }) {
     final nameParts = card.fullName.trim().split(RegExp(r'\s+'));
     final last = nameParts.isNotEmpty ? nameParts.first : '';
@@ -60,7 +65,8 @@ class ExportService {
       if (card.phone.trim().isNotEmpty) card.phone.trim(),
       if (card.phone.trim().isEmpty && card.phoneRaw.trim().isNotEmpty)
         card.phoneRaw.trim(),
-      ...card.extraPhones.where((p) => p.trim().isNotEmpty),
+      if (includeExtras)
+        ...card.extraPhones.where((p) => p.trim().isNotEmpty),
     ];
     final lines = <String>[
       'BEGIN:VCARD',
@@ -69,18 +75,22 @@ class ExportService {
       'FN:${_vEscape(card.fullName.trim())}',
       if (card.company.trim().isNotEmpty)
         'ORG:${_vEscape(card.company.trim())}',
-      if (card.position.trim().isNotEmpty)
+      if (includeExtras)
+        for (final company in card.extraCompanies)
+          if (company.trim().isNotEmpty)
+            'ORG:${_vEscape(company.trim())}',
+      if (includePosition && card.position.trim().isNotEmpty)
         'TITLE:${_vEscape(card.position.trim())}',
       for (final phone in phones) 'TEL;TYPE=cell;VALUE=uri:${_telUri(phone)}',
       if (card.email.trim().isNotEmpty) 'EMAIL:${_vEscape(card.email.trim())}',
-      if (card.website.trim().isNotEmpty)
+      if (includeExtras)
+        for (final email in card.extraEmails)
+          if (email.trim().isNotEmpty) 'EMAIL:${_vEscape(email.trim())}',
+      if (includeWebsite && card.website.trim().isNotEmpty)
         'URL:${_vEscape(card.website.trim())}',
-      if (card.address.trim().isNotEmpty)
+      if (includeAddress && card.address.trim().isNotEmpty)
         'ADR;TYPE=work:;;${_vEscape(card.address.trim())};;;;',
-      if (includeTags && card.tags.isNotEmpty)
-        'CATEGORIES:${card.tags.map(_vEscape).join(',')}',
-      if (includeNotes && card.notes.trim().isNotEmpty)
-        'NOTE:${_vEscape(card.notes.trim())}',
+      // Заметки и теги намеренно не передаются в vCard.
       'REV:${DateTime.now().toUtc().toIso8601String()}',
       'END:VCARD',
     ];
@@ -104,7 +114,8 @@ class ExportService {
   String toCsv(List<BusinessCard> cards) {
     final buffer = StringBuffer('\uFEFF');
     buffer.writeln(
-      'Имя;Должность;Компания;Телефон;Telegram;Email;Сайт;Адрес;Заметки;Теги',
+      'Имя;Должность;Компания;Доп. компании;Телефон;Telegram;Email;'
+      'Доп. email;Сайт;Адрес;Заметки;Теги',
     );
     for (final c in cards) {
       final phones = [
@@ -115,9 +126,11 @@ class ExportService {
         _csv(c.fullName),
         _csv(c.position),
         _csv(c.company),
+        _csv(c.extraCompanies.join(', ')),
         _csv(phones),
         _csv(c.telegram),
         _csv(c.email),
+        _csv(c.extraEmails.join(', ')),
         _csv(c.website),
         _csv(c.address),
         _csv(c.notes),
