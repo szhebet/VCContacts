@@ -10,6 +10,10 @@ import 'person_name.dart';
 class BusinessCard {
   const BusinessCard({
     required this.id,
+    this.rootId,
+    this.versionNumber = 1,
+    this.validFrom,
+    this.validTo,
     this.fullName = '',
     this.position = '',
     this.company = '',
@@ -34,11 +38,31 @@ class BusinessCard {
     this.ownerImagePath, // фото владельца визитки (webp)
     this.verified = false, // проверена человеком в режиме выверки
     this.myVcard = false, // «моя визитка»: одна на всё приложение, для QR
+    this.isDeleted = false, // soft-delete: запись остаётся в БД, но скрыта
     required this.createdAt,
     required this.updatedAt,
   });
 
   final String id;
+
+  /// Стабильный id карточки: одинаковый у всех её версий.
+  final String? rootId;
+
+  /// Номер версии внутри rootId: 1, 2, 3...
+  final int versionNumber;
+
+  /// Начало действия этой версии.
+  final DateTime? validFrom;
+
+  /// Конец действия версии. null — версия актуальна.
+  final DateTime? validTo;
+
+  String get cardUid => rootId ?? id;
+
+  DateTime get versionStart => validFrom ?? createdAt;
+
+  bool get isCurrent => validTo == null && !isDeleted;
+
   final String fullName;
   final String position;
   final String company;
@@ -104,6 +128,10 @@ class BusinessCard {
   /// только одна; её данные используются для QR-кода MyVcard.
   final bool myVcard;
 
+  /// Мягкое удаление: запись остаётся в БД, но не показывается в UI,
+  /// выгрузках, резервных копиях и статистике.
+  final bool isDeleted;
+
   final DateTime createdAt;
   final DateTime updatedAt;
 
@@ -167,6 +195,11 @@ class BusinessCard {
 
   BusinessCard copyWith({
     String? id,
+    String? rootId,
+    int? versionNumber,
+    DateTime? validFrom,
+    DateTime? validTo,
+    bool clearValidTo = false,
     String? fullName,
     String? position,
     String? company,
@@ -195,11 +228,16 @@ class BusinessCard {
     bool clearOwnerImage = false,
     bool? verified,
     bool? myVcard,
+    bool? isDeleted,
     DateTime? createdAt,
     DateTime? updatedAt,
   }) {
     return BusinessCard(
       id: id ?? this.id,
+      rootId: rootId ?? this.rootId,
+      versionNumber: versionNumber ?? this.versionNumber,
+      validFrom: validFrom ?? this.validFrom,
+      validTo: clearValidTo ? null : (validTo ?? this.validTo),
       fullName: fullName ?? this.fullName,
       position: position ?? this.position,
       company: company ?? this.company,
@@ -229,6 +267,7 @@ class BusinessCard {
           clearOwnerImage ? null : (ownerImagePath ?? this.ownerImagePath),
       verified: verified ?? this.verified,
       myVcard: myVcard ?? this.myVcard,
+      isDeleted: isDeleted ?? this.isDeleted,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
     );
@@ -237,6 +276,10 @@ class BusinessCard {
   /// Сериализация для sqflite.
   Map<String, Object?> toMap() => {
         'id': id,
+        'rootId': rootId ?? id,
+        'versionNumber': versionNumber,
+        'validFrom': (validFrom ?? createdAt).millisecondsSinceEpoch,
+        'validTo': validTo?.millisecondsSinceEpoch,
         'fullName': fullName,
         'position': position,
         'company': company,
@@ -261,12 +304,21 @@ class BusinessCard {
         'ownerImagePath': ownerImagePath,
         'verified': verified ? 1 : 0,
         'myVcard': myVcard ? 1 : 0,
+        'isDeleted': isDeleted ? 1 : 0,
         'createdAt': createdAt.millisecondsSinceEpoch,
         'updatedAt': updatedAt.millisecondsSinceEpoch,
       };
 
   factory BusinessCard.fromMap(Map<String, Object?> map) => BusinessCard(
         id: map['id'] as String,
+        rootId: map['rootId'] as String?,
+        versionNumber: (map['versionNumber'] as int?) ?? 1,
+        validFrom: map['validFrom'] == null
+            ? null
+            : DateTime.fromMillisecondsSinceEpoch(map['validFrom'] as int),
+        validTo: map['validTo'] == null
+            ? null
+            : DateTime.fromMillisecondsSinceEpoch(map['validTo'] as int),
         fullName: (map['fullName'] as String?) ?? '',
         position: (map['position'] as String?) ?? '',
         company: (map['company'] as String?) ?? '',
@@ -291,6 +343,7 @@ class BusinessCard {
         ownerImagePath: map['ownerImagePath'] as String?,
         verified: (map['verified'] as int? ?? 0) == 1,
         myVcard: (map['myVcard'] as int? ?? 0) == 1,
+        isDeleted: (map['isDeleted'] as int? ?? 0) == 1,
         createdAt: DateTime.fromMillisecondsSinceEpoch(map['createdAt'] as int),
         updatedAt: DateTime.fromMillisecondsSinceEpoch(map['updatedAt'] as int),
       );
@@ -343,6 +396,10 @@ class BusinessCard {
       other is BusinessCard &&
           runtimeType == other.runtimeType &&
           id == other.id &&
+          rootId == other.rootId &&
+          versionNumber == other.versionNumber &&
+          validFrom == other.validFrom &&
+          validTo == other.validTo &&
           fullName == other.fullName &&
           position == other.position &&
           company == other.company &&
@@ -367,12 +424,17 @@ class BusinessCard {
           ownerImagePath == other.ownerImagePath &&
           verified == other.verified &&
           myVcard == other.myVcard &&
+          isDeleted == other.isDeleted &&
           createdAt == other.createdAt &&
           updatedAt == other.updatedAt;
 
   @override
   int get hashCode => Object.hashAll([
         id,
+        rootId,
+        versionNumber,
+        validFrom,
+        validTo,
         fullName,
         position,
         company,
@@ -397,6 +459,7 @@ class BusinessCard {
         ownerImagePath,
         verified,
         myVcard,
+        isDeleted,
         createdAt,
         updatedAt,
       ]);

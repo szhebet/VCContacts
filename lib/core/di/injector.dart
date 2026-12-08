@@ -38,9 +38,7 @@ final GetIt sl = GetIt.instance;
 Future<void> setupDependencies() async {
   // --- Данные ---
   sl.registerLazySingleton<CardDatabase>(CardDatabase.new);
-  sl.registerLazySingleton<CardRepository>(
-    () => CardRepository(sl(), photos: sl(), voiceNotes: sl()),
-  );
+  sl.registerLazySingleton<CardRepository>(() => CardRepository(sl()));
   sl.registerLazySingleton<VCardParser>(VCardParser.new);
   sl.registerLazySingleton<VCardImportService>(
     () => VCardImportService(sl(), parser: sl(), checker: sl()),

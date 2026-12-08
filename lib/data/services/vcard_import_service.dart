@@ -46,8 +46,16 @@ class VCardImportService {
   }) async {
     onProgress?.call(const ImportProgress(phase: 'Разбор vCard…'));
     final cards = _parser.parseAll(text);
-    final existing = (await _repository.getAll()).toList();
-    final coverage = DuplicateCoverageIndex(_checker, existing);
+    // Удалённые карточки тоже участвуют в проверке: импорт ранее удалённой
+    // карточки должен быть пропущен. В статистику потенциальных дублей они
+    // не попадают.
+    final allExisting = (await _repository.getAll(
+      includeDeleted: true,
+      includeHistory: true,
+    ))
+        .toList();
+    final activeCards = allExisting.where((card) => card.isCurrent).toList();
+    final coverage = DuplicateCoverageIndex(_checker, allExisting);
     final importedCards = <BusinessCard>[];
     var duplicates = 0;
     var processed = 0;
@@ -60,7 +68,7 @@ class VCardImportService {
         try {
           final saved = await _repository.saveDraft(card);
           importedCards.add(saved);
-          existing.add(saved);
+          activeCards.add(saved);
           coverage.add(saved);
         } on Object {
           // Повреждённую/несохраняемую карточку пропускаем, остальные
@@ -80,7 +88,7 @@ class VCardImportService {
 
     final potential = _checker.countPotentialDuplicates(
       imported: importedCards,
-      allCards: existing,
+      allCards: activeCards,
     );
 
     return VCardImportResult(

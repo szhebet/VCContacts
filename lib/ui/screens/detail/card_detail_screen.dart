@@ -20,6 +20,7 @@ import '../../widgets/vcard_qr_dialog.dart';
 import '../../widgets/voice_recorder_sheet.dart';
 import '../camera/crop_screen.dart';
 import '../edit/edit_card_screen.dart';
+import '../history/card_history_screen.dart';
 
 /// Просмотр визитки + экспорты: контакты устройства, vCard, копирование.
 /// Всё экспортируется только локально (контакты телефона / share-sheet).
@@ -596,6 +597,18 @@ class _CardDetailScreenState extends State<CardDetailScreen> {
               : 'Визитка',
         ),
         actions: [
+          IconButton(
+            icon: const Icon(Icons.history),
+            tooltip: 'История изменений',
+            onPressed: () => Navigator.of(context).push<void>(
+              MaterialPageRoute(
+                builder: (_) => CardHistoryScreen(
+                  rootId: _card.cardUid,
+                  title: _card.displayTitle,
+                ),
+              ),
+            ),
+          ),
           IconButton(
             icon: const Icon(Icons.qr_code_2),
             tooltip: 'QR-код визитки (vCard 4.0)',

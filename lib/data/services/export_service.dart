@@ -117,7 +117,7 @@ class ExportService {
       'Имя;Должность;Компания;Доп. компании;Телефон;Telegram;Email;'
       'Доп. email;Сайт;Адрес;Заметки;Теги',
     );
-    for (final c in cards) {
+    for (final c in cards.where((card) => card.isCurrent)) {
       final phones = [
         if (c.phone.trim().isNotEmpty) c.phone.trim(),
         ...c.extraPhones.where((p) => p.trim().isNotEmpty),
@@ -145,11 +145,19 @@ class ExportService {
 
   /// Несколько vCard 3.0 в одном .vcf-файле — стандартный формат для
   /// импорта в «Контакты», Google Contacts и Apple Contacts.
-  String toVCards(List<BusinessCard> cards) =>
-      cards.map(toVCard).join('\r\n');
+  String toVCards(List<BusinessCard> cards) => cards
+      .where((card) => card.isCurrent)
+      .map(toVCard)
+      .join('\r\n');
 
   /// Сохраняет vCard во временный каталог и открывает share-sheet.
   Future<XFileResult> shareVCard(BusinessCard card) async {
+    if (!card.isCurrent) {
+      throw const ExportException(
+        'Карточка удалена',
+        userMessage: 'Эту карточку нельзя экспортировать: она удалена',
+      );
+    }
     if (card.isEmpty) {
       throw const ExportException(
         'Пустая карточка не экспортируется',
@@ -165,7 +173,8 @@ class ExportService {
   /// Сохраняет все переданные карточки одним .vcf и открывает share-sheet.
   /// Список обычно приходит из текущего отфильтрованного состояния списка.
   Future<XFileResult> shareVCards(List<BusinessCard> cards) async {
-    if (cards.isEmpty) {
+    final active = cards.where((card) => card.isCurrent).toList();
+    if (active.isEmpty) {
       throw const ExportException(
         'Нет карточек для экспорта',
         userMessage: 'Нет контактов, удовлетворяющих фильтру',
@@ -173,22 +182,23 @@ class ExportService {
     }
     final file = await _writeTemp(
       'vc_contacts_${_stamp()}.vcf',
-      toVCards(cards),
+      toVCards(active),
     );
-    await _shareFile(file, 'Экспорт ${cards.length} контактов');
+    await _shareFile(file, 'Экспорт ${active.length} контактов');
     return XFileResult(file);
   }
 
   /// Сохраняет CSV всех карточек и открывает share-sheet.
   Future<XFileResult> shareCsv(List<BusinessCard> cards) async {
-    if (cards.isEmpty) {
+    final active = cards.where((card) => card.isCurrent).toList();
+    if (active.isEmpty) {
       throw const ExportException(
         'Нет карточек для экспорта',
         userMessage: 'Список визиток пуст',
       );
     }
-    final file = await _writeTemp('vc_contacts_${_stamp()}.csv', toCsv(cards));
-    await _shareFile(file, 'Экспорт ${cards.length} визиток');
+    final file = await _writeTemp('vc_contacts_${_stamp()}.csv', toCsv(active));
+    await _shareFile(file, 'Экспорт ${active.length} визиток');
     return XFileResult(file);
   }
 

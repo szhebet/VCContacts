@@ -31,10 +31,11 @@ class BackupService {
     Future<List<int>?> Function(String path)? readFile,
   }) async {
     final read = readFile ?? _readFile;
+    final activeCards = cards.where((card) => card.isCurrent).toList();
     final archive = Archive();
     final manifestCards = <Map<String, Object?>>[];
 
-    for (final card in cards) {
+    for (final card in activeCards) {
       final photos = <String, String>{};
       final id = _safeId(card.id);
 
@@ -65,7 +66,7 @@ class BackupService {
       'schema_version': schemaVersion,
       'app': 'VCContacts',
       'exported_at': DateTime.now().toUtc().toIso8601String(),
-      'card_count': cards.length,
+      'card_count': activeCards.length,
       'cards': manifestCards,
     };
     archive.addFile(ArchiveFile.string(
@@ -79,20 +80,21 @@ class BackupService {
   /// Записывает ZIP во временный каталог и открывает системный share-sheet,
   /// чтобы пользователь сохранил копию туда, где она переживёт переустановку.
   Future<File> shareBackup(List<BusinessCard> cards) async {
-    if (cards.isEmpty) {
+    final active = cards.where((card) => card.isCurrent).toList();
+    if (active.isEmpty) {
       throw const ExportException(
         'Нет карточек для резервной копии',
         userMessage: 'Список визиток пуст',
       );
     }
     try {
-      final bytes = await buildArchive(cards);
+      final bytes = await buildArchive(active);
       final dir = await getTemporaryDirectory();
       final file = File(p.join(dir.path, 'vc_contacts_backup_${_stamp()}.zip'));
       await file.writeAsBytes(bytes, flush: true);
       await Share.shareXFiles(
         [XFile(file.path)],
-        text: 'Резервная копия VCContacts: ${cards.length} визиток',
+        text: 'Резервная копия VCContacts: ${active.length} визиток',
       );
       return file;
     } on ExportException {

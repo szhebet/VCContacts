@@ -99,8 +99,15 @@ class BackupRestoreService {
       total: rawCards.length,
     ));
 
-    final existing = (await _repository.getAll()).toList();
-    final coverage = DuplicateCoverageIndex(_checker, existing);
+    // Удалённые карточки нужны только для пропуска повторного импорта;
+    // статистика потенциальных дублей считается по активным.
+    final allExisting = (await _repository.getAll(
+      includeDeleted: true,
+      includeHistory: true,
+    ))
+        .toList();
+    final activeCards = allExisting.where((card) => card.isCurrent).toList();
+    final coverage = DuplicateCoverageIndex(_checker, allExisting);
     final importedCards = <BusinessCard>[];
     var duplicates = 0;
     var total = 0;
@@ -158,7 +165,7 @@ class BackupRestoreService {
         try {
           await _repository.importCard(card);
           importedCards.add(card);
-          existing.add(card);
+          activeCards.add(card);
           coverage.add(card);
         } on Object {
           // Если одна карточка не записалась, остальные всё равно импортируем.
@@ -177,7 +184,7 @@ class BackupRestoreService {
 
     final potential = _checker.countPotentialDuplicates(
       imported: importedCards,
-      allCards: existing,
+      allCards: activeCards,
     );
     return BackupRestoreResult(
       stats: ImportStats(

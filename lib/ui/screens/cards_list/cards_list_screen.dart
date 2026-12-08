@@ -26,9 +26,11 @@ import '../../widgets/import_stats_dialog.dart';
 import '../../widgets/vcard_qr_dialog.dart';
 import '../camera/camera_screen.dart';
 import '../camera/crop_screen.dart';
+import '../deleted/deleted_cards_screen.dart';
 import '../detail/card_detail_screen.dart';
 import '../duplicates/duplicate_search_screen.dart';
 import '../edit/edit_card_screen.dart';
+import '../search/advanced_search_screen.dart';
 import '../verify/verification_queue_screen.dart';
 import '../verify/verification_screen.dart';
 
@@ -348,6 +350,20 @@ class _CardsListScreenState extends State<CardsListScreen> {
   Future<void> _openDuplicates() async {
     await Navigator.of(context).push<void>(
       MaterialPageRoute(builder: (_) => const DuplicateSearchScreen()),
+    );
+    if (mounted) await context.read<CardsListCubit>().load();
+  }
+
+  Future<void> _openDeletedCards() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(builder: (_) => const DeletedCardsScreen()),
+    );
+    if (mounted) await context.read<CardsListCubit>().load();
+  }
+
+  Future<void> _openAdvancedSearch() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(builder: (_) => const AdvancedSearchScreen()),
     );
     if (mounted) await context.read<CardsListCubit>().load();
   }
@@ -680,51 +696,6 @@ class _CardsListScreenState extends State<CardsListScreen> {
     );
   }
 
-  Future<void> _showGroupingSheet() async {
-    await showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
-      builder: (ctx) {
-        final cubit = context.read<CardsListCubit>();
-        return SafeArea(
-          child: BlocBuilder<CardsListCubit, CardsListState>(
-            builder: (context, state) => Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const Padding(
-                  padding: EdgeInsets.fromLTRB(20, 4, 20, 8),
-                  child: Text(
-                    'Группировка',
-                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
-                  ),
-                ),
-                for (final grouping in CardGrouping.values)
-                  RadioListTile<CardGrouping>(
-                    value: grouping,
-                    groupValue: state.grouping,
-                    title: Text(grouping.label),
-                    onChanged: (value) {
-                      if (value != null) {
-                        if (value != cubit.state.grouping) {
-                          // При смене режима возвращаем настройки по
-                          // умолчанию: группы по компаниям — свёрнуты.
-                          setState(() => _toggledGroups.clear());
-                        }
-                        cubit.setGrouping(value);
-                      }
-                      Navigator.of(ctx).pop();
-                    },
-                  ),
-                const SizedBox(height: 8),
-              ],
-            ),
-          ),
-        );
-      },
-    );
-  }
-
   Widget _buildCardsList(CardsListState state) {
     if (state.grouping == CardGrouping.none) {
       return ListView.separated(
@@ -841,13 +812,14 @@ class _CardsListScreenState extends State<CardsListScreen> {
               enabled: !_busy,
               onSelected: (v) async {
                 if (v == 'create') await _createCard();
+                if (v == 'advanced_search') await _openAdvancedSearch();
                 if (v == 'backup') await _openBackupMenu();
                 if (v == 'vcard') await _openVCardMenu();
                 if (v == 'csv') await _exportCsv();
                 if (v == 'duplicates') await _openDuplicates();
                 if (v == 'queue') await _openQueue();
-                if (v == 'group') await _showGroupingSheet();
                 if (v == 'clear') await _clearQueues();
+                if (v == 'deleted') await _openDeletedCards();
                 if (v == 'speech') await _setupSpeechModel();
                 if (v == 'about') {
                   if (!context.mounted) return;
@@ -877,8 +849,8 @@ class _CardsListScreenState extends State<CardsListScreen> {
                     ),
                   ),
                   const PopupMenuItem(
-                    value: 'group',
-                    child: Text('Группировка'),
+                    value: 'advanced_search',
+                    child: Text('Расширенный поиск'),
                   ),
                   if (hasQueue)
                     const PopupMenuItem(
@@ -920,6 +892,10 @@ class _CardsListScreenState extends State<CardsListScreen> {
                       'Очистить очереди',
                       style: TextStyle(color: Color(0xFFC62828)),
                     ),
+                  ),
+                  const PopupMenuItem(
+                    value: 'deleted',
+                    child: Text('Показать удаленные'),
                   ),
                 ];
               },

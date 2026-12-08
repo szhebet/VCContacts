@@ -13,7 +13,7 @@ class CardDatabase {
   final DatabaseFactory _factory;
 
   static const String dbName = 'vc_contacts.db';
-  static const int dbVersion = 9;
+  static const int dbVersion = 11;
 
   Database? _db;
 
@@ -96,6 +96,42 @@ class CardDatabase {
                 "DEFAULT '[]'",
               );
             }
+            if (oldVersion < 10) {
+              await db.execute(
+                'ALTER TABLE cards ADD COLUMN isDeleted INTEGER NOT NULL '
+                'DEFAULT 0',
+              );
+              await db.execute(
+                'CREATE INDEX IF NOT EXISTS idx_cards_deleted '
+                'ON cards(isDeleted)',
+              );
+            }
+            if (oldVersion < 11) {
+              await db.execute(
+                'ALTER TABLE cards ADD COLUMN rootId TEXT',
+              );
+              await db.execute(
+                'ALTER TABLE cards ADD COLUMN versionNumber INTEGER NOT NULL '
+                'DEFAULT 1',
+              );
+              await db.execute(
+                'ALTER TABLE cards ADD COLUMN validFrom INTEGER',
+              );
+              await db.execute(
+                'ALTER TABLE cards ADD COLUMN validTo INTEGER',
+              );
+              await db.execute('''
+                UPDATE cards
+                SET rootId = id,
+                    versionNumber = 1,
+                    validFrom = createdAt,
+                    validTo = CASE
+                      WHEN isDeleted = 1 THEN updatedAt
+                      ELSE NULL
+                    END
+              ''');
+              await _createVersionIndexes(db);
+            }
           },
         ),
       );
@@ -116,6 +152,10 @@ class CardDatabase {
     await db.execute('''
       CREATE TABLE cards (
         id        TEXT PRIMARY KEY,
+        rootId    TEXT,
+        versionNumber INTEGER NOT NULL DEFAULT 1,
+        validFrom INTEGER,
+        validTo   INTEGER,
         fullName  TEXT NOT NULL DEFAULT '',
         position  TEXT NOT NULL DEFAULT '',
         company   TEXT NOT NULL DEFAULT '',
@@ -140,6 +180,7 @@ class CardDatabase {
         ownerImagePath TEXT,
         verified  INTEGER NOT NULL DEFAULT 0,
         myVcard   INTEGER NOT NULL DEFAULT 0,
+        isDeleted INTEGER NOT NULL DEFAULT 0,
         createdAt INTEGER NOT NULL,
         updatedAt INTEGER NOT NULL
       )
@@ -147,7 +188,28 @@ class CardDatabase {
     // Индексы под штатные сценарии: быстрый поиск и сортировка
     await db.execute('CREATE INDEX idx_cards_name ON cards(fullName)');
     await db.execute('CREATE INDEX idx_cards_updated ON cards(updatedAt)');
+    await db.execute('CREATE INDEX idx_cards_deleted ON cards(isDeleted)');
+    await _createVersionIndexes(db);
     await _createDuplicateBlocksTable(db);
+  }
+
+  Future<void> _createVersionIndexes(Database db) async {
+    await db.execute('''
+      CREATE UNIQUE INDEX IF NOT EXISTS ux_cards_current_root
+      ON cards(rootId) WHERE validTo IS NULL
+    ''');
+    await db.execute('''
+      CREATE UNIQUE INDEX IF NOT EXISTS ux_cards_root_version
+      ON cards(rootId, versionNumber)
+    ''');
+    await db.execute('''
+      CREATE INDEX IF NOT EXISTS idx_cards_history
+      ON cards(rootId, validFrom)
+    ''');
+    await db.execute('''
+      CREATE INDEX IF NOT EXISTS idx_cards_current
+      ON cards(updatedAt) WHERE validTo IS NULL AND isDeleted = 0
+    ''');
   }
 
   /// Пары карточек, которые пользователь явно пометил как «не дубли».
@@ -190,26 +252,101 @@ class CardDatabase {
     });
   }
 
-  Future<int> updateCard(BusinessCard card) async {
+  Future<int> updateCard(
+    BusinessCard card, {
+    bool clearMyVcard = false,
+  }) async {
+    final db = await database;
+    if (!clearMyVcard) {
+      return db.update(
+        'cards',
+        card.toMap(),
+        where: 'id = ?',
+        whereArgs: [card.id],
+      );
+    }
+    return db.transaction((txn) async {
+      await txn.update('cards', {'myVcard': 0});
+      return txn.update(
+        'cards',
+        card.toMap(),
+        where: 'id = ?',
+        whereArgs: [card.id],
+      );
+    });
+  }
+
+  /// Закрывает текущую версию и атомарно вставляет новую.
+  Future<void> replaceWithNewVersion({
+    required String oldId,
+    required DateTime replacedAt,
+    required BusinessCard next,
+  }) async {
+    final db = await database;
+    await db.transaction((txn) async {
+      final updated = await txn.update(
+        'cards',
+        {
+          'validTo': replacedAt.millisecondsSinceEpoch,
+          'myVcard': 0,
+        },
+        where: 'id = ? AND validTo IS NULL AND isDeleted = 0',
+        whereArgs: [oldId],
+      );
+      if (updated != 1) {
+        throw const app.DatabaseException(
+          'Карточка уже изменена или удалена',
+          userMessage: 'Карточка уже изменена в другой операции',
+        );
+      }
+      if (next.myVcard) {
+        await txn.update('cards', {'myVcard': 0});
+      }
+      await txn.insert('cards', next.toMap());
+    });
+  }
+
+  /// Soft-delete: закрывает интервал текущей версии и ставит isDeleted.
+  /// Строка и медиа остаются в БД/данных приложения.
+  Future<int> deleteCard(String id) async {
     final db = await database;
     return db.update(
       'cards',
-      card.toMap(),
-      where: 'id = ?',
-      whereArgs: [card.id],
+      {
+        'isDeleted': 1,
+        'myVcard': 0,
+        'validTo': DateTime.now().millisecondsSinceEpoch,
+      },
+      where: 'id = ? AND validTo IS NULL',
+      whereArgs: [id],
     );
   }
 
-  Future<int> deleteCard(String id) async {
+  /// Текущие удалённые карточки (для экрана «Показать удалённые»).
+  Future<List<BusinessCard>> getDeletedCards() async {
     final db = await database;
-    return db.transaction((txn) async {
-      await txn.delete(
-        'duplicate_blocks',
-        where: 'cardA = ? OR cardB = ?',
-        whereArgs: [id, id],
-      );
-      return txn.delete('cards', where: 'id = ?', whereArgs: [id]);
-    });
+    final rows = await db.query(
+      'cards',
+      where: 'isDeleted = 1',
+      orderBy: 'updatedAt DESC',
+    );
+    return rows.map(BusinessCard.fromMap).toList();
+  }
+
+  /// Восстанавливает удалённую карточку: снимает isDeleted и снова
+  /// открывает интервал текущей версии.
+  Future<int> restoreDeletedCard(String id) async {
+    final db = await database;
+    return db.update(
+      'cards',
+      {
+        'isDeleted': 0,
+        'validTo': null,
+        'updatedAt': DateTime.now().millisecondsSinceEpoch,
+      },
+      where: 'id = ? AND isDeleted = 1',
+      whereArgs: [id],
+    );
   }
 
   /// Запоминает, что пара карточек — не дубли.
@@ -244,11 +381,40 @@ class CardDatabase {
     return BusinessCard.fromMap(rows.first);
   }
 
+  Future<BusinessCard?> getCurrentCardById(String id) async {
+    final db = await database;
+    final rows = await db.query(
+      'cards',
+      where: 'id = ? AND validTo IS NULL AND isDeleted = 0',
+      whereArgs: [id],
+    );
+    if (rows.isEmpty) return null;
+    return BusinessCard.fromMap(rows.first);
+  }
+
+  Future<List<BusinessCard>> getHistory(String rootId) async {
+    final db = await database;
+    final rows = await db.query(
+      'cards',
+      where: 'rootId = ?',
+      whereArgs: [rootId],
+      orderBy: 'versionNumber ASC',
+    );
+    return rows.map(BusinessCard.fromMap).toList();
+  }
+
   /// Список с необязательным поиском по имени, компании, должности,
   /// мероприятию, телефонам, Telegram, email, сайту и адресу.
-  Future<List<BusinessCard>> getCards({String? query, bool? verified}) async {
+  Future<List<BusinessCard>> getCards({
+    String? query,
+    bool? verified,
+    bool includeDeleted = false,
+    bool includeHistory = false,
+  }) async {
     final db = await database;
     final where = <String>[];
+    if (!includeDeleted) where.add('isDeleted = 0');
+    if (!includeHistory) where.add('validTo IS NULL');
     final args = <Object?>[];
     if (verified != null) {
       where.add('verified = ?');
@@ -270,7 +436,10 @@ class CardDatabase {
 
   Future<int> count() async {
     final db = await database;
-    final res = await db.rawQuery('SELECT COUNT(*) AS c FROM cards');
+    final res = await db.rawQuery(
+      'SELECT COUNT(*) AS c FROM cards '
+      'WHERE isDeleted = 0 AND validTo IS NULL',
+    );
     return Sqflite.firstIntValue(res) ?? 0;
   }
 

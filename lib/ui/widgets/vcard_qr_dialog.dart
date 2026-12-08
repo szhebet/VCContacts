@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:flutter/material.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
@@ -15,14 +13,6 @@ class VCardQrDialog extends StatelessWidget {
 
   final BusinessCard card;
 
-  /// Максимум байт для QR с коррекцией M: длинные заметки/теги сначала
-  /// отбрасываются, чтобы код оставался читаемым.
-  static const int _maxBytes = 2200;
-
-  /// Для очень длинной карточки используем коррекцию L: она вмещает больше
-  /// данных (до ~2950 байт), хотя и менее устойчива к повреждениям.
-  static const int _maxBytesLowCorrection = 2900;
-
   static Future<void> show(BuildContext context, BusinessCard card) {
     return showDialog<void>(
       context: context,
@@ -30,33 +20,50 @@ class VCardQrDialog extends StatelessWidget {
     );
   }
 
-  String get _data {
+  /// Подбираем реально валидный для QR вариант, а не просто считаем байты:
+  /// у разных уровней коррекции и версий ёмкость отличается.
+  _QrPayload? _payload() {
     final exporter = ExportService();
-    // Постепенно сокращаем необязательные данные, чтобы QR оставался
-    // читаемым. Основные имя/компания/телефон/email сохраняются всегда.
+    final full = exporter.toVCard4(card);
+    final withoutExtras = exporter.toVCard4(card, includeExtras: false);
+    final minimal = exporter.toVCard4(
+      card,
+      includeExtras: false,
+      includeWebsite: false,
+      includeAddress: false,
+      includePosition: false,
+    );
+
     final attempts = [
-      exporter.toVCard4(card),
-      exporter.toVCard4(card, includeExtras: false),
-      exporter.toVCard4(
-        card,
-        includeExtras: false,
-        includeWebsite: false,
-        includeAddress: false,
-        includePosition: false,
-      ),
+      (full, QrErrorCorrectLevel.M),
+      (withoutExtras, QrErrorCorrectLevel.M),
+      (minimal, QrErrorCorrectLevel.M),
+      // Если не помещается с M, пробуем менее устойчивую, но более ёмкую L.
+      (full, QrErrorCorrectLevel.L),
+      (withoutExtras, QrErrorCorrectLevel.L),
+      (minimal, QrErrorCorrectLevel.L),
     ];
-    for (final data in attempts) {
-      if (utf8.encode(data).length <= _maxBytes) return data;
+    for (final (data, level) in attempts) {
+      final result = QrValidator.validate(
+        data: data,
+        version: QrVersions.auto,
+        errorCorrectionLevel: level,
+      );
+      if (result.isValid) {
+        return _QrPayload(qrCode: result.qrCode!);
+      }
     }
-    return attempts.last;
+    return null;
   }
 
   @override
   Widget build(BuildContext context) {
-    final data = _data;
-    final dataBytes = utf8.encode(data).length;
-    final tooLong = dataBytes > _maxBytesLowCorrection;
-    final useLowCorrection = dataBytes > _maxBytes;
+    final payload = _payload();
+    // Не используем LayoutBuilder внутри AlertDialog: расчёт intrinsic
+    // размеров диалога не поддерживает LayoutBuilder и виджет не строится.
+    final qrSize = (MediaQuery.sizeOf(context).shortestSide * 0.6)
+        .clamp(160.0, 260.0)
+        .toDouble();
     return AlertDialog(
       title: const Row(
         children: [
@@ -65,54 +72,49 @@ class VCardQrDialog extends StatelessWidget {
           Expanded(child: Text('QR-код визитки')),
         ],
       ),
-      content: LayoutBuilder(
-        builder: (context, constraints) {
-          final qrSize =
-              (constraints.maxWidth - 24).clamp(120.0, 260.0).toDouble();
-          return SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (tooLong)
-                  const Text(
-                    'В карточке слишком много данных для одного QR-кода. '
-                    'Сократите заметки или теги.',
-                    textAlign: TextAlign.center,
-                  )
-                else
-                  Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: const Color(0xFFD7DEE8)),
-                    ),
-                    child: QrImageView(
-                      data: data,
-                      version: QrVersions.auto,
-                      size: qrSize,
-                      backgroundColor: Colors.white,
-                      errorCorrectionLevel: useLowCorrection
-                          ? QrErrorCorrectLevel.L
-                          : QrErrorCorrectLevel.M,
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (payload == null)
+              const Text(
+                'В карточке слишком много данных для одного QR-кода. '
+                'Сократите поля карточки.',
+                textAlign: TextAlign.center,
+              )
+            else
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: const Color(0xFFD7DEE8)),
+                ),
+                child: SizedBox(
+                  width: qrSize,
+                  height: qrSize,
+                  child: CustomPaint(
+                    painter: QrPainter.withQr(
+                      qr: payload.qrCode,
+                      gapless: true,
                     ),
                   ),
-                const SizedBox(height: 12),
-                Text(
-                  card.displayTitle,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(fontWeight: FontWeight.w600),
                 ),
-                const SizedBox(height: 4),
-                const Text(
-                  'vCard 4.0 · отсканируйте камерой телефона',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: 12, color: Colors.black54),
-                ),
-              ],
+              ),
+            const SizedBox(height: 12),
+            Text(
+              card.displayTitle,
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontWeight: FontWeight.w600),
             ),
-          );
-        },
+            const SizedBox(height: 4),
+            const Text(
+              'vCard 4.0 · отсканируйте камерой телефона',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 12, color: Colors.black54),
+            ),
+          ],
+        ),
       ),
       actions: [
         TextButton(
@@ -122,4 +124,10 @@ class VCardQrDialog extends StatelessWidget {
       ],
     );
   }
+}
+
+class _QrPayload {
+  const _QrPayload({required this.qrCode});
+
+  final QrCode qrCode;
 }

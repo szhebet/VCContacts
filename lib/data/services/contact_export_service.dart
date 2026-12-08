@@ -13,6 +13,12 @@ class ContactExportService {
   ///  false — пользователь отклонил запрос разрешения.
   /// Бросает [PermissionException], если доступ «запрещён навсегда».
   Future<bool> exportToDeviceContacts(BusinessCard card) async {
+    if (!card.isCurrent) {
+      throw const ExportException(
+        'Карточка удалена',
+        userMessage: 'Эту карточку нельзя экспортировать: она удалена',
+      );
+    }
     if (card.isEmpty) {
       throw const ExportException(
         'Пустая карточка',
