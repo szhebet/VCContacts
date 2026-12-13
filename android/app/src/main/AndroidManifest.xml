@@ -51,7 +51,7 @@
     </queries>
 
     <application
-        android:label="VCContacts"
+        android:label="${appLabel}"
         android:name=".VcApplication"
         android:icon="@drawable/ic_launcher">
         <activity
@@ -69,6 +69,57 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+
+            <!-- «Поделиться» одним vCard из встроенных контактов -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/x-vcard" />
+                <data android:mimeType="text/vcard" />
+                <data android:mimeType="text/directory" />
+                <data android:mimeType="application/x-vcard" />
+                <data android:mimeType="application/vcard" />
+            </intent-filter>
+
+            <!-- «Поделиться» несколькими vCard -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/x-vcard" />
+                <data android:mimeType="text/vcard" />
+                <data android:mimeType="text/directory" />
+                <data android:mimeType="application/x-vcard" />
+                <data android:mimeType="application/vcard" />
+            </intent-filter>
+
+            <!-- «Открыть с помощью»: vCard определяется по MIME-типу -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="content" android:mimeType="text/x-vcard" />
+                <data android:scheme="content" android:mimeType="text/vcard" />
+                <data android:scheme="content" android:mimeType="text/directory" />
+                <data android:scheme="content" android:mimeType="application/x-vcard" />
+                <data android:scheme="content" android:mimeType="application/vcard" />
+                <data android:scheme="file" android:mimeType="text/x-vcard" />
+                <data android:scheme="file" android:mimeType="text/vcard" />
+                <data android:scheme="file" android:mimeType="text/directory" />
+                <data android:scheme="file" android:mimeType="application/x-vcard" />
+                <data android:scheme="file" android:mimeType="application/vcard" />
+            </intent-filter>
+
+            <!-- «Открыть с помощью»: файлы .vcf/.vcard, даже если файловый
+                 менеджер передаёт общий MIME-тип (octet-stream и т.п.) -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="content" android:pathPattern=".*\\.vcf" />
+                <data android:scheme="content" android:pathPattern=".*\\.vcard" />
+                <data android:scheme="file" android:pathPattern=".*\\.vcf" />
+                <data android:scheme="file" android:pathPattern=".*\\.vcard" />
             </intent-filter>
         </activity>
 

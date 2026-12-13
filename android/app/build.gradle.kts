@@ -57,6 +57,7 @@ android {
         versionName = flutter.versionName
         // Флаг «приложение собирается с Google Play services»
         manifestPlaceholders["useGms"] = "true"
+        manifestPlaceholders["appLabel"] = "VCContacts"
     }
 
     signingConfigs {
@@ -77,6 +78,10 @@ android {
         debug {
             // Debug-ключ Gradle (~/.android/debug.keystore) генерируется сам.
             signingConfig = signingConfigs.getByName("debug")
+            // Отдельный package id: debug-сборка ставится рядом с release,
+            // не требует её удаления и не трогает release-базу.
+            applicationIdSuffix = ".debug"
+            manifestPlaceholders["appLabel"] = "VCContacts debug"
         }
         release {
             // Release подписывается release-ключом, если он настроен.

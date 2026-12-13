@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -17,6 +18,7 @@ import '../../../data/services/backup_restore_service.dart';
 import '../../../data/services/backup_service.dart';
 import '../../../data/services/export_service.dart';
 import '../../../data/services/qr_card_service.dart';
+import '../../../data/services/shared_vcard_service.dart';
 import '../../../data/services/vcard_import_service.dart';
 import '../../../data/services/whisper_model_service.dart';
 import '../../widgets/about_app_dialog.dart';
@@ -44,6 +46,9 @@ class CardsListScreen extends StatefulWidget {
 
 class _CardsListScreenState extends State<CardsListScreen> {
   final _searchController = TextEditingController();
+  final _sharedVCardService = SharedVCardService();
+  final List<String> _queuedSharedPaths = [];
+  bool _sharedImportBusy = false;
   bool _searchMode = false;
   bool _busy = false;
 
@@ -52,9 +57,87 @@ class _CardsListScreenState extends State<CardsListScreen> {
   final Set<String> _toggledGroups = {};
 
   @override
+  void initState() {
+    super.initState();
+    // Тёплый старт: native присылает пути, когда vCard отправили через
+    // «Поделиться» при уже открытом приложении.
+    _sharedVCardService.setHandler(_handleSharedVCardPaths);
+    // Холодный старт: забираем intent, с которым приложение запустилось,
+    // после первого кадра, чтобы можно было показать диалоги.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      unawaited(_consumeInitialShared());
+    });
+  }
+
+  @override
   void dispose() {
     _searchController.dispose();
     super.dispose();
+  }
+
+  Future<void> _consumeInitialShared() async {
+    final paths = await _sharedVCardService.takeInitial();
+    if (paths.isNotEmpty) {
+      await _handleSharedVCardPaths(paths);
+    }
+  }
+
+  /// Импортирует vCard, пришедшие из системного «Поделиться»/«Открыть с
+  /// помощью». Если импорт уже идёт, пути становятся в очередь.
+  Future<void> _handleSharedVCardPaths(List<String> paths) async {
+    if (paths.isEmpty) return;
+    _queuedSharedPaths.addAll(paths);
+    if (_sharedImportBusy) return;
+
+    _sharedImportBusy = true;
+    try {
+      while (_queuedSharedPaths.isNotEmpty) {
+        final batch = List<String>.of(_queuedSharedPaths);
+        _queuedSharedPaths.clear();
+        await _importSharedVCardPaths(batch);
+      }
+    } finally {
+      _sharedImportBusy = false;
+    }
+  }
+
+  /// Объединяет несколько полученных файлов в один поток и импортирует
+  /// через существующий сервис, чтобы показать общий прогресс и статистику.
+  Future<void> _importSharedVCardPaths(List<String> paths) async {
+    try {
+      final builder = BytesBuilder(copy: false);
+      for (final path in paths) {
+        final bytes = await File(path).readAsBytes();
+        if (bytes.isEmpty) continue;
+        builder.add(bytes);
+        builder.add(const [13, 10]); // CRLF между vCard-записями
+      }
+      if (builder.length == 0) return;
+
+      final result = await _withImportProgress<VCardImportResult>(
+        action: (onProgress) => sl<VCardImportService>().importBytes(
+          builder.takeBytes(),
+          onProgress: onProgress,
+        ),
+      );
+      if (!mounted) return;
+      await context.read<CardsListCubit>().load();
+      if (!mounted) return;
+      await showImportStatsDialog(context, result.stats);
+    } on AppException catch (e) {
+      if (mounted) _show(e.userMessage ?? e.message);
+    } on Object catch (e) {
+      if (mounted) _show('Не удалось импортировать vCard: $e');
+    } finally {
+      for (final path in paths) {
+        try {
+          await File(path).delete();
+        } on Object catch (_) {
+          // Кэш-файл, удаление не критично.
+        }
+      }
+    }
   }
 
   /// Выбор из галереи. Одно фото — обычный пайплайн с ручной обрезкой;
@@ -518,6 +601,19 @@ class _CardsListScreenState extends State<CardsListScreen> {
     final installed = await service.isInstalled();
     final bundled = installed ? false : await service.hasBundledModel();
     if (!mounted) return;
+
+    // Каталог зависит от applicationId: у debug-сборки он с суффиксом
+    // .debug, поэтому путь нельзя хардкодить.
+    Future<String> manualModelDirHint() async {
+      try {
+        final dir = await service.modelDir();
+        const marker = 'Android/data/';
+        final index = dir.path.indexOf(marker);
+        return index >= 0 ? dir.path.substring(index) : dir.path;
+      } on Object {
+        return 'Android/data/com.vccontacts.app/files/';
+      }
+    }
     if (installed || bundled) {
       await showDialog<void>(
         context: context,
@@ -610,17 +706,17 @@ class _CardsListScreenState extends State<CardsListScreen> {
       _show('Модель распознавания речи установлена');
     } on AppException catch (e) {
       closeProgress();
+      final hint = await manualModelDirHint();
       _show(
         '${e.userMessage ?? 'Не удалось скачать модель'}. '
-        'Можно скопировать ggml-base.bin в '
-        'Android/data/com.vccontacts.app/files/',
+        'Можно скопировать ggml-base.bin в $hint',
       );
     } on Object catch (e) {
       closeProgress();
+      final hint = await manualModelDirHint();
       _show(
         'Не удалось скачать модель: $e. '
-        'Можно скопировать ggml-base.bin в '
-        'Android/data/com.vccontacts.app/files/',
+        'Можно скопировать ggml-base.bin в $hint',
       );
     } finally {
       // Даём диалогу завершить анимацию закрытия, чтобы не уничтожить

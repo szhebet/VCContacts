@@ -2,11 +2,15 @@ package com.vccontacts.app
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.Intent
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaPlayer
 import android.media.MediaRecorder
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.engine.FlutterEngineCache
@@ -15,6 +19,8 @@ import java.io.File
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.Locale
+import java.util.concurrent.Executors
 
 /**
  * Нативный мост для голосовых заметок.
@@ -25,6 +31,22 @@ import java.nio.ByteOrder
  */
 class MainActivity : FlutterActivity() {
     private val channelName = "vccontacts/voice_notes"
+    private val sharedVCardChannelName = "vccontacts/shared_vcard"
+
+    private val vcardMimeTypes = setOf(
+        "text/x-vcard",
+        "text/vcard",
+        "text/directory",
+        "application/x-vcard",
+        "application/vcard",
+    )
+
+    private var sharedVCardChannel: MethodChannel? = null
+    private var sharedVCardHandlerReady = false
+    private var initialSharedIntentConsumed = false
+    private val pendingSharedPaths = mutableListOf<String>()
+    private val sharedVCardExecutor = Executors.newSingleThreadExecutor()
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     private var player: MediaPlayer? = null
     private var playResult: MethodChannel.Result? = null
@@ -76,6 +98,156 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+        installSharedVCardChannel(flutterEngine)
+    }
+
+    private fun installSharedVCardChannel(flutterEngine: FlutterEngine) {
+        val channel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            sharedVCardChannelName,
+        )
+        sharedVCardChannel = channel
+        channel.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "takeInitial" -> {
+                    sharedVCardHandlerReady = true
+                    val paths = mutableListOf<String>()
+                    paths.addAll(pendingSharedPaths)
+                    pendingSharedPaths.clear()
+
+                    val source = if (initialSharedIntentConsumed) null else intent
+                    initialSharedIntentConsumed = true
+
+                    if (source != null && isVCardIntent(source)) {
+                        // Intent очищаем только после копирования: вместе с
+                        // ним действует и разрешение на чтение content:// URI.
+                        copySharedIntent(source) { copied ->
+                            setIntent(Intent())
+                            paths.addAll(copied)
+                            result.success(paths)
+                        }
+                    } else {
+                        setIntent(Intent())
+                        result.success(paths)
+                    }
+                }
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (!isVCardIntent(intent)) return
+        // Не заменяем activity.intent до копирования, иначе система может
+        // отозвать выданное этому Intent разрешение на content:// URI.
+        // getIntent() намеренно не обновляем: повторный takeInitial не нужен.
+        copySharedIntent(intent) { paths ->
+            if (paths.isEmpty()) return@copySharedIntent
+            if (sharedVCardHandlerReady) {
+                sharedVCardChannel?.invokeMethod("onSharedVcards", paths)
+            } else {
+                pendingSharedPaths.addAll(paths)
+            }
+        }
+    }
+
+    private fun isVCardIntent(source: Intent): Boolean {
+        val action = source.action
+        if (action != Intent.ACTION_SEND &&
+            action != Intent.ACTION_SEND_MULTIPLE &&
+            action != Intent.ACTION_VIEW
+        ) {
+            return false
+        }
+
+        val mime = source.type?.lowercase(Locale.ROOT)
+        if (mime != null && vcardMimeTypes.contains(mime)) return true
+
+        val uri = source.data ?: sharedUris(source).firstOrNull()
+        val name = uri?.lastPathSegment?.lowercase(Locale.ROOT) ?: ""
+        if (name.endsWith(".vcf") || name.endsWith(".vcard")) return true
+
+        val text = source.getStringExtra(Intent.EXTRA_TEXT)
+        return text?.contains("BEGIN:VCARD", ignoreCase = true) == true
+    }
+
+    private fun sharedUris(source: Intent): List<Uri> {
+        val result = mutableListOf<Uri>()
+        when (source.action) {
+            Intent.ACTION_SEND -> {
+                @Suppress("DEPRECATION")
+                source.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)?.let {
+                    result.add(it)
+                }
+            }
+            Intent.ACTION_SEND_MULTIPLE -> {
+                @Suppress("DEPRECATION")
+                source.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)
+                    ?.let { result.addAll(it) }
+            }
+            Intent.ACTION_VIEW -> source.data?.let { result.add(it) }
+        }
+        source.clipData?.let { clip ->
+            for (i in 0 until clip.itemCount) {
+                clip.getItemAt(i).uri?.let { result.add(it) }
+            }
+        }
+        return result.distinct()
+    }
+
+    private fun copySharedIntent(
+        source: Intent,
+        onDone: (List<String>) -> Unit,
+    ) {
+        val uris = sharedUris(source)
+        val text = source.getStringExtra(Intent.EXTRA_TEXT)
+        sharedVCardExecutor.execute {
+            val paths = mutableListOf<String>()
+            val dir = File(cacheDir, "shared_vcards")
+            dir.mkdirs()
+            val stamp = System.nanoTime()
+
+            uris.forEachIndexed { index, uri ->
+                val target = File(dir, "shared_${stamp}_$index.vcf")
+                try {
+                    // file:// из файлового менеджера читаем напрямую:
+                    // ContentResolver не всегда умеет открывать такие URI.
+                    val input = if (uri.scheme == "file") {
+                        uri.path?.let { File(it).inputStream() }
+                    } else {
+                        contentResolver.openInputStream(uri)
+                    }
+                    input?.use { stream ->
+                        target.outputStream().use { output ->
+                            stream.copyTo(output)
+                        }
+                    }
+                    if (target.length() > 0L) {
+                        paths.add(target.absolutePath)
+                    } else {
+                        target.delete()
+                    }
+                } catch (_: Exception) {
+                    target.delete()
+                }
+            }
+
+            if (paths.isEmpty() &&
+                text != null &&
+                text.contains("BEGIN:VCARD", ignoreCase = true)
+            ) {
+                val target = File(dir, "shared_${stamp}.vcf")
+                try {
+                    target.writeText(text, Charsets.UTF_8)
+                    paths.add(target.absolutePath)
+                } catch (_: Exception) {
+                    target.delete()
+                }
+            }
+
+            mainHandler.post { onDone(paths) }
+        }
     }
 
     @SuppressLint("MissingPermission")
