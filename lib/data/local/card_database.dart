@@ -13,7 +13,7 @@ class CardDatabase {
   final DatabaseFactory _factory;
 
   static const String dbName = 'vc_contacts.db';
-  static const int dbVersion = 11;
+  static const int dbVersion = 13;
 
   Database? _db;
 
@@ -132,6 +132,26 @@ class CardDatabase {
               ''');
               await _createVersionIndexes(db);
             }
+            if (oldVersion < 12) {
+              await db.execute(
+                'ALTER TABLE cards ADD COLUMN favorite INTEGER NOT NULL '
+                'DEFAULT 0',
+              );
+            }
+            if (oldVersion < 13) {
+              // Старые частичные/одноколоночные индексы не давали SQLite
+              // читать только текущие версии в нужном порядке: план запроса
+              // выбирал idx_cards_deleted и сортировал все строки (включая
+              // историю) во временном B-дереве. Пересоздаём индексы под
+              // реальные запросы списка, выверки и удалённых.
+              await db.execute('DROP INDEX IF EXISTS idx_cards_current');
+              await db.execute('DROP INDEX IF EXISTS idx_cards_deleted');
+              await _createVersionIndexes(db);
+              await db.execute(
+                'CREATE INDEX IF NOT EXISTS idx_cards_deleted '
+                'ON cards(isDeleted, updatedAt)',
+              );
+            }
           },
         ),
       );
@@ -180,6 +200,7 @@ class CardDatabase {
         ownerImagePath TEXT,
         verified  INTEGER NOT NULL DEFAULT 0,
         myVcard   INTEGER NOT NULL DEFAULT 0,
+        favorite  INTEGER NOT NULL DEFAULT 0,
         isDeleted INTEGER NOT NULL DEFAULT 0,
         createdAt INTEGER NOT NULL,
         updatedAt INTEGER NOT NULL
@@ -188,7 +209,9 @@ class CardDatabase {
     // Индексы под штатные сценарии: быстрый поиск и сортировка
     await db.execute('CREATE INDEX idx_cards_name ON cards(fullName)');
     await db.execute('CREATE INDEX idx_cards_updated ON cards(updatedAt)');
-    await db.execute('CREATE INDEX idx_cards_deleted ON cards(isDeleted)');
+    await db.execute(
+      'CREATE INDEX idx_cards_deleted ON cards(isDeleted, updatedAt)',
+    );
     await _createVersionIndexes(db);
     await _createDuplicateBlocksTable(db);
   }
@@ -206,9 +229,16 @@ class CardDatabase {
       CREATE INDEX IF NOT EXISTS idx_cards_history
       ON cards(rootId, validFrom)
     ''');
+    // Основной список: только текущие неудалённые версии, уже
+    // упорядоченные по updatedAt — без временной сортировки SQLite.
     await db.execute('''
       CREATE INDEX IF NOT EXISTS idx_cards_current
-      ON cards(updatedAt) WHERE validTo IS NULL AND isDeleted = 0
+      ON cards(isDeleted, validTo, updatedAt)
+    ''');
+    // Режим выверки: тот же запрос с дополнительным фильтром verified.
+    await db.execute('''
+      CREATE INDEX IF NOT EXISTS idx_cards_current_verified
+      ON cards(isDeleted, validTo, verified, updatedAt)
     ''');
   }
 

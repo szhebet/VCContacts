@@ -38,6 +38,7 @@ class BusinessCard {
     this.ownerImagePath, // фото владельца визитки (webp)
     this.verified = false, // проверена человеком в режиме выверки
     this.myVcard = false, // «моя визитка»: одна на всё приложение, для QR
+    this.favorite = false, // «избранное»: вверху списка после MyVcard
     this.isDeleted = false, // soft-delete: запись остаётся в БД, но скрыта
     required this.createdAt,
     required this.updatedAt,
@@ -127,6 +128,10 @@ class BusinessCard {
   /// Отмечена ли карточка как «моя визитка». Такая карточка может быть
   /// только одна; её данные используются для QR-кода MyVcard.
   final bool myVcard;
+
+  /// Отмечена ли карточка как избранная. Избранные показываются вверху
+  /// списка (сразу после MyVcard), если поиск и группировка не заданы.
+  final bool favorite;
 
   /// Мягкое удаление: запись остаётся в БД, но не показывается в UI,
   /// выгрузках, резервных копиях и статистике.
@@ -228,6 +233,7 @@ class BusinessCard {
     bool clearOwnerImage = false,
     bool? verified,
     bool? myVcard,
+    bool? favorite,
     bool? isDeleted,
     DateTime? createdAt,
     DateTime? updatedAt,
@@ -267,6 +273,7 @@ class BusinessCard {
           clearOwnerImage ? null : (ownerImagePath ?? this.ownerImagePath),
       verified: verified ?? this.verified,
       myVcard: myVcard ?? this.myVcard,
+      favorite: favorite ?? this.favorite,
       isDeleted: isDeleted ?? this.isDeleted,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
@@ -304,6 +311,7 @@ class BusinessCard {
         'ownerImagePath': ownerImagePath,
         'verified': verified ? 1 : 0,
         'myVcard': myVcard ? 1 : 0,
+        'favorite': favorite ? 1 : 0,
         'isDeleted': isDeleted ? 1 : 0,
         'createdAt': createdAt.millisecondsSinceEpoch,
         'updatedAt': updatedAt.millisecondsSinceEpoch,
@@ -343,15 +351,20 @@ class BusinessCard {
         ownerImagePath: map['ownerImagePath'] as String?,
         verified: (map['verified'] as int? ?? 0) == 1,
         myVcard: (map['myVcard'] as int? ?? 0) == 1,
+        favorite: (map['favorite'] as int? ?? 0) == 1,
         isDeleted: (map['isDeleted'] as int? ?? 0) == 1,
         createdAt: DateTime.fromMillisecondsSinceEpoch(map['createdAt'] as int),
         updatedAt: DateTime.fromMillisecondsSinceEpoch(map['updatedAt'] as int),
       );
 
   static List<String> _decodePhones(Object? raw) {
-    if (raw is! String || raw.trim().isEmpty) return const [];
+    if (raw is! String) return const [];
+    final trimmed = raw.trim();
+    // Пустой JSON-массив — штатное значение по умолчанию для большинства
+    // карточек; не тратим jsonDecode на каждую строку при загрузке списка.
+    if (trimmed.isEmpty || trimmed == '[]') return const [];
     try {
-      final list = jsonDecode(raw);
+      final list = jsonDecode(trimmed);
       if (list is List) {
         return [
           for (final item in list)
@@ -365,9 +378,11 @@ class BusinessCard {
   }
 
   static List<String> _decodeTags(Object? raw) {
-    if (raw is! String || raw.trim().isEmpty) return const [];
+    if (raw is! String) return const [];
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty || trimmed == '[]') return const [];
     try {
-      final list = jsonDecode(raw);
+      final list = jsonDecode(trimmed);
       if (list is List) {
         return normalizeTags(list.map((e) => e.toString()));
       }
@@ -424,6 +439,7 @@ class BusinessCard {
           ownerImagePath == other.ownerImagePath &&
           verified == other.verified &&
           myVcard == other.myVcard &&
+          favorite == other.favorite &&
           isDeleted == other.isDeleted &&
           createdAt == other.createdAt &&
           updatedAt == other.updatedAt;
@@ -459,6 +475,7 @@ class BusinessCard {
         ownerImagePath,
         verified,
         myVcard,
+        favorite,
         isDeleted,
         createdAt,
         updatedAt,

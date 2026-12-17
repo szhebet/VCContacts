@@ -7,29 +7,52 @@ import '../../data/models/business_card.dart';
 
 /// Элемент списка визиток: инициалы, имя, подпись, дата обновления.
 class BusinessCardTile extends StatelessWidget {
+  static final _dateFormat = DateFormat('dd.MM.yyyy');
+  static final _whitespace = RegExp(r'\s+');
+
   const BusinessCardTile({
     super.key,
     required this.card,
     required this.onTap,
-    required this.onDelete,
+    this.onDelete,
+    this.onLongPress,
+    this.selected = false,
+    this.selectionMode = false,
   });
 
   final BusinessCard card;
   final VoidCallback onTap;
-  final VoidCallback onDelete;
+  final VoidCallback? onDelete;
+  final VoidCallback? onLongPress;
+  final bool selected;
+  final bool selectionMode;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Card(
       clipBehavior: Clip.antiAlias,
+      color: selected
+          ? theme.colorScheme.primaryContainer.withOpacity(0.45)
+          : null,
       child: InkWell(
         onTap: onTap,
-        onLongPress: onDelete,
+        onLongPress: onLongPress ?? onDelete,
         child: Padding(
           padding: const EdgeInsets.all(14),
           child: Row(
             children: [
+              if (selectionMode) ...[
+                Icon(
+                  selected
+                      ? Icons.check_circle
+                      : Icons.radio_button_unchecked,
+                  color: selected
+                      ? theme.colorScheme.primary
+                      : Colors.black38,
+                ),
+                const SizedBox(width: 10),
+              ],
               _avatar(theme),
               const SizedBox(width: 14),
               Expanded(
@@ -89,7 +112,7 @@ class BusinessCardTile extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
                   Text(
-                    DateFormat('dd.MM.yyyy').format(card.updatedAt),
+                    _dateFormat.format(card.updatedAt),
                     style: TextStyle(
                       fontSize: 12,
                       color: Colors.black.withOpacity(0.45),
@@ -110,6 +133,15 @@ class BusinessCardTile extends StatelessWidget {
                         Icons.qr_code_2,
                         size: 16,
                         color: theme.colorScheme.primary,
+                      ),
+                    ),
+                  if (card.favorite)
+                    const Padding(
+                      padding: EdgeInsets.only(top: 2),
+                      child: Icon(
+                        Icons.star,
+                        size: 16,
+                        color: Color(0xFFF9A825),
                       ),
                     ),
                 ],
@@ -156,7 +188,7 @@ class BusinessCardTile extends StatelessWidget {
         ? card.fullName
         : (card.company.trim().isNotEmpty ? card.company : card.phone);
     final parts = source
-        .split(RegExp(r'\s+'))
+        .split(_whitespace)
         .where((p) => p.isNotEmpty)
         .take(2)
         .toList();

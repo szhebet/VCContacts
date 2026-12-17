@@ -111,6 +111,25 @@ List<BusinessCard> sortCards(List<BusinessCard> cards, CardSort sort) {
   return result;
 }
 
+/// Поднимает «Мою визитку» и избранные карточки наверх, сохраняя
+/// исходный порядок внутри каждой группы:
+/// MyVcard → Избранное → все остальные.
+List<BusinessCard> prioritizePinnedCards(List<BusinessCard> cards) {
+  final myVcard = <BusinessCard>[];
+  final favorite = <BusinessCard>[];
+  final others = <BusinessCard>[];
+  for (final card in cards) {
+    if (card.myVcard) {
+      myVcard.add(card);
+    } else if (card.favorite) {
+      favorite.add(card);
+    } else {
+      others.add(card);
+    }
+  }
+  return [...myVcard, ...favorite, ...others];
+}
+
 int compareCards(BusinessCard a, BusinessCard b, CardSort sort) {
   final primary = switch (sort) {
     CardSort.lastName => _compareText(a.sortSurname, b.sortSurname) != 0
@@ -189,17 +208,31 @@ class CardsListCubit extends Cubit<CardsListState> {
 
   final CardRepository _repository;
 
+  /// Полный список карточек текущих версий без текстового фильтра.
+  /// Позволяет искать в памяти, не перечитывая и не разбирая все строки БД
+  /// на каждый введённый символ.
+  List<BusinessCard>? _allCards;
+
+  /// Защита от устаревших результатов асинхронного [load].
+  int _loadToken = 0;
+
   Future<void> load({String? query}) async {
+    final token = ++_loadToken;
     final sort = state.sort;
+    final requestedQuery = query ?? state.query;
     emit(state.copyWith(loading: true, clearError: true, query: query));
     try {
-      final cards = await _repository.getAll(query: query ?? state.query);
+      final cards = await _repository.getAll();
+      if (isClosed || token != _loadToken) return;
+      _allCards = cards;
+      final filtered = _filterByQuery(cards, requestedQuery);
       emit(state.copyWith(
-        cards: sortCards(cards, sort),
+        cards: sortCards(filtered, sort),
         loading: false,
-        query: query ?? state.query,
+        query: requestedQuery,
       ));
     } on Exception catch (e) {
+      if (isClosed || token != _loadToken) return;
       emit(state.copyWith(
         loading: false,
         error: 'Не удалось загрузить визитки: $e',
@@ -207,7 +240,34 @@ class CardsListCubit extends Cubit<CardsListState> {
     }
   }
 
-  Future<void> search(String query) => load(query: query);
+  List<BusinessCard> _filterByQuery(
+    List<BusinessCard> cards,
+    String query,
+  ) {
+    final q = query.trim();
+    if (q.isEmpty) return cards;
+    return cards.where((card) => card.matchesQuery(q)).toList();
+  }
+
+  Future<void> search(String query) async {
+    final cached = _allCards;
+    if (cached == null) {
+      await load(query: query);
+      return;
+    }
+    // Отменяем возможный устаревший фоновый load, чтобы он не перезаписал
+    // результаты только что введённого поиска.
+    ++_loadToken;
+    final sort = state.sort;
+    final filtered = _filterByQuery(cached, query);
+    if (isClosed) return;
+    emit(state.copyWith(
+      cards: sortCards(filtered, sort),
+      query: query,
+      loading: false,
+      clearError: true,
+    ));
+  }
 
   /// Меняет порядок уже загруженного списка без повторного запроса к БД.
   void setSort(CardSort sort) {
@@ -224,6 +284,7 @@ class CardsListCubit extends Cubit<CardsListState> {
   Future<void> delete(String id) async {
     try {
       await _repository.delete(id);
+      _allCards = _allCards?.where((c) => c.id != id).toList();
       emit(state.copyWith(
         cards: state.cards.where((c) => c.id != id).toList(),
       ));

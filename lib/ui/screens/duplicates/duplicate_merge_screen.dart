@@ -221,6 +221,7 @@ class _DuplicateMergeScreenState extends State<DuplicateMergeScreen> {
       merged = _applyExtras(merged);
       merged = merged.copyWith(
         myVcard: widget.keep.myVcard || widget.remove.myVcard,
+        favorite: widget.keep.favorite || widget.remove.favorite,
         verified: true,
       );
       final repository = sl<CardRepository>();

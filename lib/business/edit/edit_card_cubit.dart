@@ -141,6 +141,11 @@ class EditCardCubit extends Cubit<EditCardState> {
     emit(state.copyWith(card: state.card.copyWith(myVcard: value)));
   }
 
+  /// Отметка «избранное» (вверху списка после MyVcard).
+  void setFavorite(bool value) {
+    emit(state.copyWith(card: state.card.copyWith(favorite: value)));
+  }
+
   /// Путь к сжатому фото визитки (webp) в данных приложения.
   void setCardImagePath(String? path) {
     emit(state.copyWith(

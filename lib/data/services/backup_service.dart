@@ -134,6 +134,7 @@ class BackupService {
         'ocr_text': card.ocrText,
         'verified': card.verified,
         'my_vcard': card.myVcard,
+        'favorite': card.favorite,
         'created_at': card.createdAt.toUtc().toIso8601String(),
         'updated_at': card.updatedAt.toUtc().toIso8601String(),
         'photos': photos,

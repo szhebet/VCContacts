@@ -561,6 +561,29 @@ class _CardDetailScreenState extends State<CardDetailScreen> {
     if (_busy) return;
     final previous = _card;
     final next = !_card.myVcard;
+    if (next) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Установить флаг «Моя визитка»?'),
+          content: const Text(
+            'Отметить эту карточку как свою визитку? Если флаг установлен '
+            'на другой карточке, он будет с ней снят.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Нет'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Да'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+    }
     setState(() => _card = _card.copyWith(myVcard: next));
     try {
       final saved = await sl<CardRepository>().saveDraft(
@@ -573,6 +596,34 @@ class _CardDetailScreenState extends State<CardDetailScreen> {
       _show(next
           ? 'Карточка отмечена как «Моя визитка»'
           : 'Флаг «Моя визитка» снят');
+    } on AppException catch (e) {
+      if (!mounted) return;
+      setState(() => _card = previous);
+      _show(e.userMessage ?? 'Не удалось сохранить отметку');
+    } on Exception catch (e) {
+      if (!mounted) return;
+      setState(() => _card = previous);
+      _show('Не удалось сохранить отметку: $e');
+    }
+  }
+
+  /// Переключает флаг «Избранное».
+  Future<void> _toggleFavorite() async {
+    if (_busy) return;
+    final previous = _card;
+    final next = !_card.favorite;
+    setState(() => _card = _card.copyWith(favorite: next));
+    try {
+      final saved = await sl<CardRepository>().saveDraft(
+        _card,
+        existingId: _card.id,
+      );
+      if (!mounted) return;
+      setState(() => _card = saved);
+      await context.read<CardsListCubit>().load();
+      _show(next
+          ? 'Визитка добавлена в избранное'
+          : 'Визитка удалена из избранного');
     } on AppException catch (e) {
       if (!mounted) return;
       setState(() => _card = previous);
@@ -804,6 +855,12 @@ class _CardDetailScreenState extends State<CardDetailScreen> {
             label: 'Моя визитка (MyVcard)',
             value: _card.myVcard ? 'Да' : 'Нет',
             onTap: _toggleMyVcard,
+          ),
+          _FieldTile(
+            icon: Icons.star_outline,
+            label: 'Избранное',
+            value: _card.favorite ? 'Да' : 'Нет',
+            onTap: _toggleFavorite,
           ),
           if (_card.event.isNotEmpty)
             _FieldTile(

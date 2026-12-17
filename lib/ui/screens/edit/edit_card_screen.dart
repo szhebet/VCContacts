@@ -576,7 +576,8 @@ class _EditCardScreenState extends State<EditCardScreen> {
         _cubit.state.card.voiceNotePath != d.voiceNotePath ||
         _cubit.state.card.voiceNoteDurationMs != d.voiceNoteDurationMs ||
         _cubit.state.card.verified != d.verified ||
-        _cubit.state.card.myVcard != d.myVcard;
+        _cubit.state.card.myVcard != d.myVcard ||
+        _cubit.state.card.favorite != d.favorite;
   }
 
   Widget _label(String text) => Text(
@@ -781,6 +782,33 @@ class _EditCardScreenState extends State<EditCardScreen> {
     );
   }
 
+  Future<void> _onMyVcardChanged(bool value) async {
+    if (value) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Установить флаг «Моя визитка»?'),
+          content: const Text(
+            'Отметить эту карточку как свою визитку? Если флаг установлен '
+            'на другой карточке, он будет с ней снят.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Нет'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Да'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+    }
+    _cubit.setMyVcard(value);
+  }
+
   Widget _metaSection(BusinessCard card) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -818,6 +846,17 @@ class _EditCardScreenState extends State<EditCardScreen> {
         ),
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
+          secondary: const Icon(Icons.star_outline, color: Colors.black45),
+          title: const Text('Избранное', style: TextStyle(fontSize: 15)),
+          subtitle: const Text(
+            'Показывать визитку вверху списка',
+            style: TextStyle(fontSize: 12),
+          ),
+          value: card.favorite,
+          onChanged: _cubit.setFavorite,
+        ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
           secondary: const Icon(Icons.qr_code_2, color: Colors.black45),
           title: const Text('Моя визитка (MyVcard)',
               style: TextStyle(fontSize: 15)),
@@ -826,7 +865,7 @@ class _EditCardScreenState extends State<EditCardScreen> {
             style: TextStyle(fontSize: 12),
           ),
           value: card.myVcard,
-          onChanged: _cubit.setMyVcard,
+          onChanged: _onMyVcardChanged,
         ),
       ],
     );

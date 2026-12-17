@@ -222,6 +222,7 @@ class BackupRestoreService {
       voiceNoteDurationMs: _int(map['voice_note_duration_ms']),
       verified: map['verified'] == true,
       myVcard: map['my_vcard'] == true,
+      favorite: map['favorite'] == true,
       createdAt: createdAt,
       updatedAt: updatedAt,
     );

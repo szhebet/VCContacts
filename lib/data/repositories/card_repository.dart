@@ -1,8 +1,9 @@
 import 'package:uuid/uuid.dart';
 
 import '../../core/errors/app_exceptions.dart';
-import '../local/card_database.dart';
 import '../models/business_card.dart';
+import '../models/bulk_card_field.dart';
+import '../local/card_database.dart';
 
 /// Репозиторий визиток: единственная точка доступа к хранилищу.
 /// Скрывает от бизнес-слоя детали SQL и формат БД.
@@ -159,6 +160,27 @@ class CardRepository {
 
   Future<int> count() => _db.count();
 
+  /// Массовая замена (или очистка при пустом значении) поля у выбранных
+  /// карточек. Изменения идут через [saveDraft], чтобы сохранялись
+  /// правила версионирования и истории.
+  Future<int> replaceFieldForCards({
+    required Iterable<String> cardIds,
+    required BulkCardField field,
+    required String value,
+  }) async {
+    var updated = 0;
+    final seen = <String>{};
+    for (final id in cardIds) {
+      if (!seen.add(id)) continue;
+      final current = await _db.getCurrentCardById(id);
+      if (current == null) continue;
+      final next = field.apply(current, value);
+      await saveDraft(next, existingId: current.id);
+      updated++;
+    }
+    return updated;
+  }
+
   static bool _hasVersionedChanges(BusinessCard old, BusinessCard next) =>
       old.fullName != next.fullName ||
       old.position != next.position ||
@@ -186,7 +208,8 @@ class CardRepository {
       old.cardImagePath != next.cardImagePath ||
       old.ownerImagePath != next.ownerImagePath ||
       old.verified != next.verified ||
-      old.myVcard != next.myVcard;
+      old.myVcard != next.myVcard ||
+      old.favorite != next.favorite;
 
   static bool _sameList(List<String> first, List<String> second) {
     if (first.length != second.length) return false;

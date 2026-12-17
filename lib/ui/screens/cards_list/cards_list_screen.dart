@@ -794,12 +794,17 @@ class _CardsListScreenState extends State<CardsListScreen> {
 
   Widget _buildCardsList(CardsListState state) {
     if (state.grouping == CardGrouping.none) {
+      // MyVcard и избранные показываем сверху только без поиска и
+      // группировки; порядок сортировки внутри групп сохраняется.
+      final cards = state.query.trim().isEmpty
+          ? prioritizePinnedCards(state.cards)
+          : state.cards;
       return ListView.separated(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
-        itemCount: state.cards.length,
+        itemCount: cards.length,
         separatorBuilder: (_, __) => const SizedBox(height: 10),
         itemBuilder: (context, i) {
-          final card = state.cards[i];
+          final card = cards[i];
           return BusinessCardTile(
             card: card,
             onTap: () => _openDetail(card),
