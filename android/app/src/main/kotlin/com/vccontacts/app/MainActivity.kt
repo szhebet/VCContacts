@@ -9,7 +9,11 @@ import android.media.AudioRecord
 import android.media.MediaPlayer
 import android.media.MediaRecorder
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
 import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.android.FlutterSurfaceView
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.engine.FlutterEngineCache
 import io.flutter.plugin.common.MethodChannel
@@ -27,6 +31,20 @@ import java.nio.ByteOrder
  */
 class MainActivity : FlutterActivity() {
     private val channelName = "vccontacts/voice_notes"
+
+    private var flutterSurfaceView: FlutterSurfaceView? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    /// Принудительный пересчёт layout поверхности: обходит зависание
+    /// FlutterSurfaceView после долгого фона (Samsung/Android 14) и
+    /// помогает SurfaceView перерисоваться после пересоздания Activity
+    /// с закэшированным FlutterEngine.
+    private val redrawSurface = Runnable {
+        flutterSurfaceView?.let { view ->
+            view.requestLayout()
+            view.invalidate()
+        }
+    }
 
     private var player: MediaPlayer? = null
     private var playResult: MethodChannel.Result? = null
@@ -81,8 +99,40 @@ class MainActivity : FlutterActivity() {
         SharedVCardInbox.install(flutterEngine)
     }
 
+    override fun onFlutterSurfaceViewCreated(surfaceView: FlutterSurfaceView) {
+        super.onFlutterSurfaceViewCreated(surfaceView)
+        flutterSurfaceView = surfaceView
+    }
+
+    override fun onFlutterUiDisplayed() {
+        super.onFlutterUiDisplayed()
+        Log.i(VcApplication.TAG, "Flutter UI displayed")
+    }
+
+    override fun onResume() {
+        super.onResume()
+        Log.i(
+            VcApplication.TAG,
+            "MainActivity resumed; surface=${flutterSurfaceView != null}",
+        )
+        mainHandler.removeCallbacks(redrawSurface)
+        // Первый вызов — штатное обновление после resume, второй — страховка
+        // на случай, если SurfaceView «застрял» уже после возврата окна.
+        mainHandler.postDelayed(redrawSurface, 64L)
+        mainHandler.postDelayed(redrawSurface, 400L)
+    }
+
+    override fun onPause() {
+        mainHandler.removeCallbacks(redrawSurface)
+        super.onPause()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Log.i(
+            VcApplication.TAG,
+            "MainActivity created; restored=${savedInstanceState != null}",
+        )
         // Холодный старт и пересоздание Activity: intent, с которым
         // приложение запустили, приходит именно сюда.
         SharedVCardInbox.handleIntent(this, intent)
@@ -348,6 +398,8 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        mainHandler.removeCallbacks(redrawSurface)
+        flutterSurfaceView = null
         stopPlayback()
         releaseRecorder()
         super.onDestroy()

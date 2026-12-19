@@ -42,25 +42,66 @@ class VcContactsApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MultiBlocProvider(
-      // Cubit списка живёт дольше навигации: экран деталей/редактора
-      // возвращается в актуальный список без повторной загрузки.
-      providers: [
-        BlocProvider<CardsListCubit>(
-          create: (_) => sl<CardsListCubit>()..load(),
+    return _AppResumeFrameNudge(
+      child: MultiBlocProvider(
+        // Cubit списка живёт дольше навигации: экран деталей/редактора
+        // возвращается в актуальный список без повторной загрузки.
+        providers: [
+          BlocProvider<CardsListCubit>(
+            create: (_) => sl<CardsListCubit>()..load(),
+          ),
+          BlocProvider<ScanQueueCubit>(
+            create: (_) => sl<ScanQueueCubit>(),
+          ),
+        ],
+        child: MaterialApp(
+          title: 'VCContacts',
+          debugShowCheckedModeBanner: false,
+          theme: AppTheme.light(),
+          home: const CardsListScreen(),
         ),
-        BlocProvider<ScanQueueCubit>(
-          create: (_) => sl<ScanQueueCubit>(),
-        ),
-      ],
-      child: MaterialApp(
-        title: 'VCContacts',
-        debugShowCheckedModeBanner: false,
-        theme: AppTheme.light(),
-        home: const CardsListScreen(),
       ),
     );
   }
+}
+
+/// После выхода из долгого фона принудительно запрашивает кадр.
+///
+/// Движок живёт в Application и переживает уничтожение Activity; если
+/// lifecycle-событие resume потерялось или кадр не был запланирован,
+/// SurfaceView остаётся чёрным. scheduleForcedFrame не зависит от
+/// внутреннего флага lifecycle и гарантирует отрисовку текущего дерева.
+class _AppResumeFrameNudge extends StatefulWidget {
+  const _AppResumeFrameNudge({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_AppResumeFrameNudge> createState() => _AppResumeFrameNudgeState();
+}
+
+class _AppResumeFrameNudgeState extends State<_AppResumeFrameNudge>
+    with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) return;
+    WidgetsBinding.instance.scheduleForcedFrame();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }
 
 /// Видимый экран вместо чёрного, если инициализация зависимостей упала.
