@@ -151,7 +151,21 @@ class _DuplicateMergeScreenState extends State<DuplicateMergeScreen> {
     final value = _otherExtraValue(index);
     if (value.isEmpty) return;
     final values = _extraValues.putIfAbsent(index, () => []);
-    if (values.any((v) => v.toLowerCase() == value.toLowerCase())) return;
+    final isPhone = field.extraKind == _ExtraKind.phone;
+    if (isPhone) {
+      final key = BusinessCard.phoneKey(value);
+      final primary = (_useRemove[index] ?? false)
+          ? widget.remove
+          : widget.keep;
+      final primaryKeys = {
+        BusinessCard.phoneKey(primary.phone),
+        BusinessCard.phoneKey(primary.phoneRaw),
+      }..remove('');
+      if (key.isNotEmpty && primaryKeys.contains(key)) return;
+      if (values.any((v) => BusinessCard.phoneKey(v) == key)) return;
+    } else if (values.any((v) => v.toLowerCase() == value.toLowerCase())) {
+      return;
+    }
     setState(() => values.add(value));
   }
 

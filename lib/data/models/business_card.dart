@@ -8,7 +8,7 @@ import 'person_name.dart';
 /// Хранится локально в sqflite; ни одно поле не покидает устройство.
 @immutable
 class BusinessCard {
-  const BusinessCard({
+  BusinessCard({
     required this.id,
     this.rootId,
     this.versionNumber = 1,
@@ -19,7 +19,7 @@ class BusinessCard {
     this.company = '',
     this.phone = '', // нормализованный формат (+7XXXXXXXXXX / E.164)
     this.phoneRaw = '', // как распознано на визитке
-    this.extraPhones = const [], // дополнительные номера (как на визитке)
+    List<String> extraPhones = const [], // дополнительные номера (как на визитке)
     this.telegram = '', // @username или ссылка t.me/...
     this.email = '',
     this.extraEmails = const [], // дополнительные email
@@ -42,7 +42,11 @@ class BusinessCard {
     this.isDeleted = false, // soft-delete: запись остаётся в БД, но скрыта
     required this.createdAt,
     required this.updatedAt,
-  });
+  }) : extraPhones = normalizeExtraPhones(
+          extraPhones,
+          primaryPhone: phone,
+          primaryPhoneRaw: phoneRaw,
+        );
 
   final String id;
 
@@ -356,6 +360,57 @@ class BusinessCard {
         createdAt: DateTime.fromMillisecondsSinceEpoch(map['createdAt'] as int),
         updatedAt: DateTime.fromMillisecondsSinceEpoch(map['updatedAt'] as int),
       );
+
+  static final RegExp _nonDigits = RegExp(r'\D');
+
+  /// Ключ сравнения телефонов: только цифры, российские форматы
+  /// `8XXXXXXXXXX`, а также 10-значные номера (9/4/3…) приводятся к
+  /// `7XXXXXXXXXX`. Нужен, чтобы один и тот же номер в разной записи
+  /// («+7 (999) 123-45-67», «8 999 123-45-67», «9991234567») считался
+  /// одним телефоном.
+  static String phoneKey(String value) {
+    var digits = value.replaceAll(_nonDigits, '');
+    if (digits.length == 11 && digits.startsWith('8')) {
+      digits = '7${digits.substring(1)}';
+    } else if (digits.length == 10 &&
+        (digits.startsWith('9') ||
+            digits.startsWith('4') ||
+            digits.startsWith('3'))) {
+      digits = '7$digits';
+    }
+    return digits;
+  }
+
+  /// Дополнительные телефоны без пустых значений и дублей (в том числе
+  /// совпадающих с основным телефоном карточки). Защищает от накопления
+  /// одинаковых номеров при объединении дублей, редактировании и импорте.
+  static List<String> normalizeExtraPhones(
+    Iterable<String> raw, {
+    String primaryPhone = '',
+    String primaryPhoneRaw = '',
+  }) {
+    final seen = <String>{};
+    void addPrimary(String value) {
+      final key = phoneKey(value);
+      if (key.isNotEmpty) seen.add('digits:$key');
+    }
+
+    addPrimary(primaryPhone);
+    addPrimary(primaryPhoneRaw);
+
+    final result = <String>[];
+    for (final item in raw) {
+      final value = item.trim();
+      if (value.isEmpty) continue;
+      final key = phoneKey(value);
+      final dedupeKey = key.isNotEmpty
+          ? 'digits:$key'
+          : 'raw:${value.toLowerCase()}';
+      if (!seen.add(dedupeKey)) continue;
+      result.add(value);
+    }
+    return List<String>.unmodifiable(result);
+  }
 
   static List<String> _decodePhones(Object? raw) {
     if (raw is! String) return const [];
